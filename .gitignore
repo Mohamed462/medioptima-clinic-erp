@@ -1,0 +1,36 @@
+# Local Python environment and generated files
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend dependencies and build output
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/tsconfig.tsbuildinfo
+
+# Local configuration, clinic database, and SQLite journals
+.env
+.env.*
+!.env.example
+data/*.db
+data/*.db-*
+data/.session_secret
+
+# Generated graph and internal design/evaluation artifacts
+graphify-out/
+.aeo/
+.factory/
+.cloudflare/
+.streamlit/
+.product-factory-gate.json
+
+# OS/editor artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Allow: /?lang=ar
+Allow: /?lang=en
+
+Sitemap: /sitemap.xml

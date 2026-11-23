@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}" dir="{{ dir }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <title>{{ title }}</title>
+  <meta name="description" content="{{ description }}">
+  <meta name="keywords" content="{{ keywords }}">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#0b1120">
+
+  <link rel="canonical" href="{{ canonical_url }}">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="manifest" href="/static/manifest.json">
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ title }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:image" content="{{ og_image }}">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta property="og:locale" content="{{ og_locale }}">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ title }}">
+  <meta name="twitter:description" content="{{ description }}">
+  <meta name="twitter:image" content="{{ og_image }}">
+
+  <script type="application/ld+json">{{ json_ld | safe }}</script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/main.css?v=3.2">
+</head>
+<body class="clinical-shell" data-initial-lang="{{ lang }}">
+  <a class="skip-link" href="#main-content">
+    {% if lang == 'ar' %}الانتقال إلى المحتوى الرئيسي{% else %}Skip to main content{% endif %}
+  </a>
+
+  <div id="app" class="app-root">
+    <!-- Progressive SSR Fallback Shell (replaced seamlessly on hydration) -->
+    <div class="ssr-shell" aria-busy="true">
+      <header class="public-topbar">
+        <div class="container-xl public-topbar-inner">
+          <div class="brand-lockup">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12h4l2.5-7 4.5 14 2.5-7H21"/>
+              </svg>
+            </span>
+            <div class="brand-copy">
+              <strong>{{ clinic_name }}</strong>
+              <span class="muted-small">{{ tagline }}</span>
+            </div>
+          </div>
+          <span class="pill-badge pill-info"><span class="ltr-num" dir="ltr">ROC-AUC {{ model_auc }}</span></span>
+        </div>
+      </header>
+
+      <main id="main-content" class="container-xl ssr-main">
+        <section class="ssr-hero-card">
+          <div class="ssr-hero-copy">
+            <h1>
+              {% if lang == 'ar' %}
+                إدارة المواعيد الطبية وتقليل الغياب بالذكاء الاصطناعي القابل للتفسير
+              {% else %}
+                Intelligent Medical Scheduling &amp; Explainable No-Show Prevention
+              {% endif %}
+            </h1>
+            <p class="ssr-sub">{{ description }}</p>
+          </div>
+        </section>
+
+        <section class="table-card">
+          <div class="table-toolbar">
+            <div>
+              <h2>{% if lang == 'ar' %}الأطباء والعيادات المتاحة{% else %}Available Physicians &amp; Clinics{% endif %}</h2>
+            </div>
+          </div>
+          <div class="saas-table-wrap">
+            <table class="saas-table">
+              <thead>
+                <tr>
+                  <th scope="col">{% if lang == 'ar' %}الطبيب{% else %}Physician{% endif %}</th>
+                  <th scope="col">{% if lang == 'ar' %}التخصص{% else %}Specialty{% endif %}</th>
+                  <th scope="col">{% if lang == 'ar' %}أيام العمل{% else %}Working Days{% endif %}</th>
+                  <th scope="col">{% if lang == 'ar' %}ساعات الدوام{% else %}Hours{% endif %}</th>
+                  <th scope="col">{% if lang == 'ar' %}الغرفة{% else %}Room{% endif %}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for doc in public_doctors %}
+                <tr>
+                  <td data-label="{% if lang == 'ar' %}الطبيب{% else %}Physician{% endif %}"><strong>{{ doc.name }}</strong></td>
+                  <td data-label="{% if lang == 'ar' %}التخصص{% else %}Specialty{% endif %}">{{ doc.specialty }}</td>
+                  <td data-label="{% if lang == 'ar' %}أيام العمل{% else %}Working Days{% endif %}">{{ doc.days }}</td>
+                  <td data-label="{% if lang == 'ar' %}ساعات الدوام{% else %}Hours{% endif %}"><span class="ltr-num" dir="ltr">{{ doc.hours }}</span></td>
+                  <td data-label="{% if lang == 'ar' %}الغرفة{% else %}Room{% endif %}"><span class="ltr-num" dir="ltr">{{ doc.room }}</span></td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Global Accessible Modal Dialog -->
+  <dialog id="app-modal" class="app-dialog" aria-labelledby="app-modal-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h2 id="app-modal-title" class="dialog-title"></h2>
+          <p id="app-modal-subtitle" class="dialog-subtitle" hidden></p>
+        </div>
+        <button type="button" id="app-modal-close" class="icon-btn" aria-label="{% if lang == 'ar' %}إغلاق النافذة{% else %}Close dialog{% endif %}">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div id="app-modal-body" class="dialog-body"></div>
+      <div id="app-modal-footer" class="dialog-footer"></div>
+    </div>
+  </dialog>
+
+  <!-- Global Accessible Toast Notifications Region -->
+  <div id="toast-stack" class="toast-stack" role="region" aria-label="{% if lang == 'ar' %}الإشعارات{% else %}Notifications{% endif %}" aria-live="polite" aria-atomic="false"></div>
+
+  <script type="module" src="/static/js/app.js?v=3.2"></script>
+</body>
+</html>
