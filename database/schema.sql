@@ -87,9 +87,11 @@ CREATE TABLE IF NOT EXISTS waiting_list (
     priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('urgent', 'normal', 'flexible')),
     status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'matched', 'cancelled')),
     notes TEXT,
+    source_appointment_id INTEGER,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
-    FOREIGN KEY (doctor_id) REFERENCES doctors(id) ON DELETE SET NULL
+    FOREIGN KEY (doctor_id) REFERENCES doctors(id) ON DELETE SET NULL,
+    FOREIGN KEY (source_appointment_id) REFERENCES appointments(id) ON DELETE SET NULL
 );
 
 -- Appointment Status Audit History
@@ -101,6 +103,15 @@ CREATE TABLE IF NOT EXISTS appointment_status_history (
     changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     reason TEXT,
     FOREIGN KEY (appointment_id) REFERENCES appointments(id) ON DELETE CASCADE
+);
+
+-- Reception check-in is an operational event, separate from visit completion.
+CREATE TABLE IF NOT EXISTS appointment_checkins (
+    appointment_id INTEGER PRIMARY KEY,
+    checked_in_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    checked_in_by INTEGER,
+    FOREIGN KEY (appointment_id) REFERENCES appointments(id) ON DELETE CASCADE,
+    FOREIGN KEY (checked_in_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
 -- Clinic billing: invoices are linked to patient/doctor and optionally to the originating appointment.
@@ -148,6 +159,17 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     paid_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     created_by INTEGER,
     FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE RESTRICT,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS invoice_payment_reversals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payment_id INTEGER NOT NULL UNIQUE,
+    amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+    reason TEXT NOT NULL,
+    created_by INTEGER,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (payment_id) REFERENCES invoice_payments(id) ON DELETE RESTRICT,
     FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 );
 

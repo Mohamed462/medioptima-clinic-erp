@@ -1,120 +1,62 @@
-# 📊 مخطط شرائح العرض التقديمي لمشروع التخرج
-## (PowerPoint Presentation Slides Outline)
-### AI-Based Medical Appointment Optimization Platform (MediOptima AI)
+# MediOptima presentation outline
 
-يمكنك نقل هذا المحتوى مباشرة إلى برنامج PowerPoint (شرائح 1 إلى 10) مع الملاحظات المرفقة لكل شريحة لمناقشة التخرج:
+Use current values from `models/model_metadata.json` and [MODEL_CARD.md](MODEL_CARD.md). Present the product as a local synthetic-data demonstration, not a deployed clinic system or clinically validated model.
 
----
+## Slide 1 — MediOptima
 
-### الشريحة 1: شريحة العنوان (Title Slide)
-- **عنوان المشروع:** AI-Based Medical Appointment Optimization Platform
-- **العنوان بالعربي:** منصة تحسين وجدولة المواعيد الطبية المدعومة بالذكاء الاصطناعي
-- **الهدف:** مشروع تخرج للحصول على درجة البكالوريوس
-- **التقنيات المستخدمة:** Python • Streamlit • Scikit-Learn • SQLite • Plotly
-- **ملاحظات الإلقاء:** الترحيب بلجنة التحكيم والمشرفين وتقديم عنوان المشروع والدافع وراء اختياره.
+- Bilingual clinic operations workspace.
+- Current stack: Next.js frontend, Starlette API, SQLite local persistence, and a scikit-learn advisory model.
 
----
+## Slide 2 — Operational problem
 
-### الشريحة 2: المشكلة السريرية والتشغيلية (The Problem Statement)
-- **غصات غياب المرضى (Patient No-Shows):**
-  - تتراوح نسب الغياب عالمياً بين 15% إلى 30%، مما يؤدي إلى إهدار طاقة الكوادر الطبية وخسائر مالية فادحة.
-- **تكدس طوابير الانتظار (Chaotic Waiting Times):**
-  - عدم دقة أوقات الدخول يسبب استياء المرضى وازدحام صالات الانتظار.
-- **الفجوات الزمنية الضائعة (Schedule Fragmentation):**
-  - المواعيد الملغاة في اللحظة الأخيرة تترك فترات ميتة في جدول الطبيب يصعب استغلالها يدوياً.
-- **ملاحظات الإلقاء:** إبراز حجم الخسارة السنوية التي تتحملها المنظومة الصحية بسبب عدم استغلال الطاقة السريرية المتاحة.
+- Appointment conflicts and cancellations create avoidable scheduling work.
+- Queues and uncertain wait estimates complicate patient flow.
+- No-show risk can support staff review, but estimates need local validation before operational use.
 
----
+## Slide 3 — Current product journey
 
-### الشريحة 3: الحل المقترح ومعمارية المنصة (The Proposed Solution)
-- **منصة موحدة ذكية (Unified Platform):** تجمع بين الإدارة السريرية والذكاء الاصطناعي في واجهة سهلة التشغيل.
-- **ثلاث ركائز ذكية رئيسية:**
-  1. **التنبؤ بالغياب (AI No-Show Classifier):** رصد استباقي للمرضى المعرضين للغياب.
-  2. **تقدير الانتظار التفسيري (Explainable Waiting-Time):** حساب لحظي لزمن الانتظار ووقت الدخول.
-  3. **محسن الفترات والتعويض الذكي (Slot Optimizer & Backfill):** مفاضلة الفترات وإعادة ملء الإلغاءات من قائمة الانتظار.
-- **ملاحظات الإلقاء:** التأكيد على فلسفة البساطة والاعتمادية دون تعقيدات بنية تحتية أو اشتراكات خارجية مكلفة.
+- Maintain patient and physician profiles, schedule appointments, manage waiting requests, review wait estimates, and issue invoices.
+- Explain boundaries: one clinic database, synthetic demo records, no connected messaging or payment processor.
 
----
+## Slide 4 — Application architecture
 
-### الشريحة 4: نموذج التنبؤ بالغياب ومقارنة الخوارزميات (AI Machine Learning Pipeline)
-- **مجموعة البيانات (Dataset):**
-  - 110,527 موعد طبي حقيقي (Kaggle Dataset - ملكية عامة CC0).
-- **منهجية التدريب الخالية من التسريب (Zero Data Leakage):**
-  - تقسيم طبقي بنسبة 80% للتدريب (88,421) و20% للاختبار المستقل (22,106 موعد).
-- **مقارنة 3 خوارزميات واختيار الأفضل:**
-  - تم اختبار `LogisticRegression` (`ROC-AUC: 0.6672`) و `RandomForestClassifier` (`ROC-AUC: 0.7325`) و **`HistGradientBoostingClassifier`** (`ROC-AUC: 0.7326`).
-  - الخوارزمية المعتمدة: **HistGradientBoostingClassifier** مع موازنة أوزان الفئات (`class_weight='balanced'`).
-- **نتائج التقييم على بيانات الاختبار:**
-  - **Recall (نسبة استدعاء الغياب):** `83.78%` (يرصد ~84 من كل 100 حالة غياب).
-  - **ROC-AUC:** `0.7326` | **PR-AUC:** `0.3613` | **F1-Score:** `0.4471`.
-  - **Balanced Accuracy:** `67.73%`.
-- **ملاحظات الإلقاء:** التأكيد للدكاترة على أن النتائج حقيقية مثبتة بمقارنة قياسية على عينة اختبار معزولة ولم يتم اختلاق أي أرقام.
+- Browser → Next.js App Router → same-origin API proxy → Starlette → SQLite and Python domain modules.
+- Legacy Streamlit entrypoints and renderers remain in the repository but are not the supported launch path.
 
----
+## Slide 5 — Model and evaluation
 
-### الشريحة 5: قابلية التفسير وأهمية الخصائص (Model Explainability & Insights)
-- **أهم العوامل المؤثرة وفق Permutation Importance (انخفاض ROC-AUC):**
-  1. **فترة الحجز المسبق (Lead Days - 79.6%):** العامل الحاسم؛ كلما زادت الفترة عن 14 يوماً ارتفعت احتمالية الغياب بشكل حاد.
-  2. **عمر المريض (Age - 15.0%):** فئة الشباب أكثر عرضة للغياب مقارنة بكبار السن.
-  3. **تذكير الرسائل النصية (SMS Reminder - 1.8%) وعدد الأمراض المزمنة (1.2%):** التذكير الاستباقي يخفض احتمالية الغياب ويساعد في التدخل المبكر.
-- **مستويات المخاطر السريرية وتحليل الحساسية الفردي (Counterfactual Sensitivity):**
-  - منخفض (< 30%) • متوسط (30–55%) • مرتفع (>= 55%) مع رسم يوضح تأثير كل متغير بالنقاط المئوية (`pp`) لكل مريض.
-- **ملاحظات الإلقاء:** إبراز أن المنصة لا تكتفي برقم بل تمنح الطاقم الطبي تفسيراً كمياً للتدخل المبكر.
+- Model: `HistGradientBoostingClassifier` on 110,527 public historical outpatient records from Brazil.
+- Evaluation: patient-grouped 80/20 holdout; 88,308 training rows, 22,219 test rows, zero patient overlap.
+- At threshold 0.50: ROC-AUC 0.7236; PR-AUC 0.3511; precision 0.3053; recall 0.8146; balanced accuracy 0.6706; Brier score 0.2136.
+- These are historical holdout measurements, not local clinic performance or clinical benefit.
 
----
+## Slide 6 — Safe interpretation
 
-### الشريحة 6: نموذج تقدير وقت الانتظار التفسيري (Explainable Queuing Model)
-- **لماذا ليس نموذج ذكاء اصطناعي غامض (Black-Box)؟**
-  - التنبؤ بنموذج انحدار بدون حساسات زمنية دقيقة داخل الغرف يعطي نتائج مضللة.
-- **معادلة نظرية الطوابير المعتمدة:**
-  $$\text{وقت الانتظار} = \text{تأخير الطبيب الحالي} + (\text{المرضى في الطابور} \times 4\text{ دقائق هامش تباين})$$
-- **المتحكم اللحظي بالتأخير (Live Clinician Delay Control):**
-  - إمكانية تعديل تأخير الطبيب في حال امتداد فحص مريض، لتحديث مواعيد كافة المرضى تلقائياً.
-- **ملاحظات الإلقاء:** إبراز الفرق بين الذكاء العملي القابل للدفاع العلمي والتخمين العشوائي.
+- Score is advisory and requires staff review.
+- No diagnosis, automatic cancellation/rescheduling, access decisions, or automated outreach.
+- Mention false-alert burden, subgroup differences, lack of temporal/local validation, and need for governance.
+- Feature associations are not causal explanations.
 
----
+## Slide 7 — Waiting time and schedule optimization
 
-### الشريحة 7: خوارزمية اقتراح وتحسين المواعيد (Slot Optimization Algorithm)
-- **مولد الفترات الخالي من التعارضات:**
-  - تصفية أيام الإجازات، أوقات الغداء (12:30-13:30)، والمواعيد المتداخلة.
-- **دالة المفاضلة متعددة المعايير (Scoring Function من 100 نقطة):**
-  - مطابقة تاريخ المريض المفضل (+35 نقطة).
-  - مطابقة الفترة المفضلة (صباحاً/مساءً) (+35 نقطة).
-  - ترابط جدول الطبيب وتجنب الفجوات الميتة (+20 نقطة).
-  - الفترات ذات معدل الحضور المرتفع إحصائياً (+10 نقاط).
-- **ملاحظات الإلقاء:** توضيح كيف تساعد الخوارزمية موظف الاستقبال في توجيه المريض للفترة الأنسب للطرفين.
+- Wait estimate is deterministic and based on queue, slot duration, current delay, and schedule buffer.
+- Slot suggestions enforce working hours, breaks, blocked periods, and active appointment conflicts, then rank valid candidates.
+- Explain that clinic operating rules need local configuration.
 
----
+## Slide 8 — Messaging and billing boundaries
 
-### الشريحة 8: التعويض التلقائي للإلغاءات (Dynamic Cancellation Backfill)
-- **دورة حياة الموعد الملغى:**
-  1. إلغاء الموعد وتحرير الفترة الزمنية في قاعدة البيانات.
-  2. مسح تلقائي لـ **قائمة الانتظار (Waiting List)**.
-  3. مطابقة وترتيب المرضى المنتظرين حسب الأولوية السريرية (Urgent / Normal) والتفضيل الزمني.
-  4. حجز فوري للمريض المنتظر بضغطة زر واحدة.
-- **ملاحظات الإلقاء:** إبراز أن هذه الميزة تحمي عيادات المستشفيات من خسارة آلاف الساعات سنوياً.
+- SMS endpoints are disabled; no delivery provider or receipt is connected.
+- WhatsApp creates editable message text and opens the external app for staff review; no message is sent by the platform.
+- Invoices and payment entries are local ledger records; no card charge, bank transfer, reconciliation, insurance claims, or payroll is implemented.
 
----
+## Slide 9 — Verification status
 
-### الشريحة 9: جودة الكود والتحقق الآلي (Quality Assurance & Testing)
-- **17 اختباراً آلياً ناجحاً (`pytest`) + 6 اختبارات تكامل عميقة + فحص متصفح حي:**
-  - اختبارات منع الحجز المزدوج والأوقات المنقضية والفترات المحجوبة والتعديل (`test_appointments.py`).
-  - اختبارات قاعدة البيانات وفترات حجب الأطباء (`test_database.py`).
-  - اختبارات تنبؤ النموذج والمنحنيات واتساق الحساسية (`test_prediction.py`).
-  - اختبارات خوارزمية الفترات والتعويض الخالي من التكرار (`test_optimizer.py`).
-- **معايير الجودة:**
-  - كود مطابق لمعايير PEP 8 عبر Ruff Linter بنسبة صفر أخطاء.
-  - تشغيل محلي فوري بأمر واحد: `streamlit run app.py`.
-- **ملاحظات الإلقاء:** إبراز أن النظام خضع لاختبارات برمجية شاملة وتجربة متصفح حقيقية خالية من الأخطاء.
+- Python/API/domain tests: 42 passed on 2026-12-10, one Starlette/httpx deprecation warning.
+- Frontend TypeScript check and Next.js production build passed on 2026-12-10.
+- Desktop browser smoke check covered Arabic RTL and English LTR; mobile rendered QA, keyboard, and screen-reader review remain open.
 
----
+## Slide 10 — Readiness and questions
 
-### الشريحة 10: الخاتمة والأسئلة المتوقعة (Conclusion & Committee Q&A)
-- **القيمة المضافة:** تحويل إدارة العيادات من رد الفعل اليدوي إلى استباقية الذكاء الاصطناعي.
-- **الأسئلة المتوقعة وإجاباتها:**
-  - *س: لماذا Gradient Boosting / Random Forest وليس Deep Learning؟*
-    - *ج: قارنا 3 نماذج (Logistic Regression و Random Forest و HistGradientBoostingClassifier) على 110 آلاف سجل جدولي، وحقق HistGradientBoostingClassifier أعلى ROC-AUC (0.7326) وأعلى Recall (83.78%) دون مخاطر Overfitting، مع شرح كمي لأثر كل ميزة.*
-  - *س: كيف تم منع الحجز المزدوج تقنياً؟*
-    - *ج: عبر فحص تداخل الفترات الزمنية `(StartA < EndB AND EndA > StartB)` داخل معاملة ذرية في SQLite، مع فحص أوقات الراحة والفترات المحجوبة والأوقات المنقضية.*
-  - *س: هل يحجز النظام تلقائياً فوق طاقة الطبيب (Overbooking)؟*
-    - *ج: لا، الحجز المزدوج ممنوع برمجياً؛ النظام يعتمد على التعويض الذكي من قائمة الانتظار بدلاً من الإفراط العشوائي في الحجز.*
+- Production blockers: tenant isolation, managed persistence/migrations, tested backups and restore, shared rate limiting/monitoring, deployment and rollback controls, security and accessibility review, and local clinical validation.
+- Do not use real patient data in the current demo configuration.
+- Source references: `project_docs/ARCHITECTURE.md`, `project_docs/MODEL_CARD.md`, `project_docs/PRODUCT_AUDIT.md`, and `project_docs/TEST_REPORT.md`.

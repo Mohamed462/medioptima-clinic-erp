@@ -2,7 +2,7 @@
 
 MediOptima is a bilingual Arabic/English clinic operations workspace for clinic staff and patients. It combines appointment management, patient and physician directories, a waiting list, schedule optimization, waiting-time estimates, and an advisory no-show risk indicator.
 
-The no-show model is a decision-support prototype trained on 110,527 public historical visits from Brazil. It is evaluated with a patient-grouped 80/20 holdout so visits from one patient do not appear in both sets; the current split has zero patient overlap. On that holdout ROC-AUC is 0.7236, recall is 81.46%, precision is 30.53%, and Brier score is 0.2136 at a 0.50 classification threshold. These results do not establish performance for another clinic or population. The indicator is not a diagnosis and must not trigger automatic scheduling decisions. No SMS provider is connected; SMS actions are disabled. See the [model card](project_docs/MODEL_CARD.md) for subgroup diagnostics, provenance, and limitations.
+The no-show model is a decision-support prototype trained on 110,527 public historical visits from Brazil. It is evaluated with a patient-grouped 80/20 holdout so visits from one patient do not appear in both sets; the saved split has zero patient overlap. At a 0.50 threshold, the holdout metrics are ROC-AUC 0.7236, PR-AUC 0.3511, precision 0.3053, recall 0.8146, balanced accuracy 0.6706, and Brier score 0.2136. These results do not establish performance for another clinic or population. The indicator is not a diagnosis and must not trigger automatic scheduling decisions. SMS delivery is disabled; WhatsApp is an editable handoff for staff to review in WhatsApp and does not send automatically. See the [model card](project_docs/MODEL_CARD.md) for subgroup diagnostics, provenance, and limitations.
 
 ## Run locally
 
@@ -12,6 +12,7 @@ The launcher creates an isolated `.venv`, installs the pinned Python dependencie
 
 **Linux/macOS:** run `./run.sh` from the project folder (or `python3 setup_and_run.py`).
 **Windows:** double-click `run.bat` (or run `py -3 setup_and_run.py`).
+For a disposable, clean synthetic database on Linux/macOS, run `./run_demo_isolated.sh`; it creates a temporary SQLite database and removes it when the launcher exits. This does not change or delete `data/clinic.db`.
 
 The web app is at `http://127.0.0.1:3000`; the API is at `http://127.0.0.1:8000`. The local launcher enables a pre-populated synthetic clinic workspace. Do not enter real patient data into this local environment. Ports can be changed with `WEB_PORT` and `API_PORT` environment variables.
 
@@ -27,6 +28,7 @@ The API reports health at `/healthz`. The Next.js app proxies `/api/*` to the Py
 - Model-test evidence, patient-group split provenance, subgroup error diagnostics, and per-appointment associated factors.
 - Arabic RTL and English LTR layouts, responsive navigation, and patient self-service booking.
 - A connected clinic operations hub with live appointment, patient, physician, and invoice summaries. Patient and physician profiles open from their directories and show linked appointment history. Billing issues numbered invoices with multiple line items, discounts, tax, due dates, appointment linkage, partial payments, balances, and an audit trail.
+- The local workspace displays a synthetic-data warning. Do not enter real patient data in this demo configuration.
 
 ## Project layout
 
@@ -42,13 +44,19 @@ The API reports health at `/healthz`. The Next.js app proxies `/api/*` to the Py
 
 Copy `.env.example` as a reference and configure environment variables in the shell or hosting service. Production requires a session secret of at least 32 characters and an explicit `MEDIOPTIMA_ALLOWED_ORIGINS` list. Set `PRODUCTION=1`, `MEDIOPTIMA_DEMO_MODE=0`, and `MEDIOPTIMA_ALLOW_SIGNUP=0` outside a disposable demo environment. `MEDIOPTIMA_DB_PATH` selects the SQLite file; `MEDIOPTIMA_API_ORIGIN` selects the API target for Next.js.
 
-Local SQLite is currently the supported persistence layer for clinic operations and billing. Non-core ERP areas such as inventory, payroll, procurement, and insurance claims are not implemented as transactional modules yet. Billing payment entries are ledger records only; no card processor or bank transfer is connected. Move to a managed database and add backup/restore controls before multi-device or public operation. A public multi-service cloud deployment is **not ready** until the database layer is migrated to managed PostgreSQL or deployed with explicitly persistent storage and backups. The repository does not yet include cloud credentials or a production database migration. The local launcher opens a pre-populated synthetic clinic workspace so workflows can be reviewed without role selection at startup. Production disables that local access path and requires an authenticated user session.
+Local SQLite is the only implemented persistence layer. The schema has no clinic/tenant key, so the application must remain a single-clinic demo. Non-core ERP areas such as inventory, payroll, procurement, and insurance claims are not implemented as transactional modules. Billing payment entries are ledger records only; selecting a payment method does not charge a card, move funds, or reconcile a bank. SMS is disabled; WhatsApp opens an editable external message for staff review and send. The admin backup route downloads the SQLite file; it is not a scheduled or restore-tested backup service. A public or multi-clinic deployment is **not ready** until tenant isolation, managed persistence, verified backup/restore, shared rate limiting/monitoring, and deployment/rollback controls are in place. The local launcher opens a pre-populated synthetic clinic workspace. Production disables local workspace entry and requires authenticated sessions, but this alone does not make the system ready for real patient data.
 
 ## Verify
 
 ```sh
 .venv/bin/python -m pytest -q tests
+.venv/bin/ruff check server.py database tests
 cd frontend && npm run lint && npm run build
+cd .. && git diff --check
 ```
+
+`npm run lint` runs the TypeScript compiler with `--noEmit`; it is not an ESLint or browser test. API role checks are included in the Python suite and can be run directly with `.venv/bin/python -m pytest -q tests/test_server_api.py tests/test_auth.py`.
+
+On Windows PowerShell, use `.venv\Scripts\python.exe -m pytest -q tests`, `.venv\Scripts\ruff.exe check server.py database tests`, then `cd frontend; npm run lint; npm run build`. `scripts/smoke_windows.ps1` starts `run.bat` with a disposable synthetic database, checks both HTTP services, and shuts down the launcher process tree. Windows CI runs this smoke check and the Python/frontend checks.
 
 For model retraining, use `python ml/train.py`. Training overwrites the model artifact and metadata, so do it only when the dataset and validation process are intentionally being updated.

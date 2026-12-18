@@ -1,0 +1,15 @@
+# Browser smoke checklist
+
+This checklist records expected results for a future manual browser pass. It is not evidence that the steps have been run. Use only the disposable synthetic demo (`./run_demo_isolated.sh`) on Linux/macOS or `scripts/smoke_windows.ps1` on Windows. Do not enter real patient information.
+
+| Pass | Steps | Expected result |
+| --- | --- | --- |
+| Desktop Arabic | Open the demo, sign in with a demo role, choose العربية, visit overview, appointments, patients, billing, and patient portal as role permits. | UI is Arabic and RTL, primary navigation is right aligned, date/status controls remain readable, route and filters survive a language switch, and no browser console exception appears. |
+| Desktop English | Choose English and revisit the same permitted routes. | UI is English and LTR, navigation is left aligned, clinic names keep their source-language fallback, and the selected route remains open. |
+| Booking, arrival, and detail | Create or select a synthetic appointment scheduled for today, check it in as receptionist/admin, open its detail/history, refresh the list, then request cancellation or rescheduling using the available role. | Check-in appears only for staff on active appointments scheduled today; successful check-in records its time and an `Arrived` history event without changing appointment status; repeat check-in is rejected. Invalid required fields identify the first field; details/history identify the visit; refresh preserves list context; status mutation is confirmed and duplicates are blocked while pending. |
+| Billing | As an authorized staff role, create an invoice, record a partial payment, open the receipt and audit history. | Totals and balance agree, payment is described as a local ledger record, card selection does not charge, receipt reference appears, and unauthorized roles cannot mutate billing. |
+| Narrow viewport | Repeat navigation and open an appointment table at 320, 375, and 768 CSS px; scroll the table horizontally and follow a route. | Menu opens and closes, controls remain reachable, table content is scrollable without clipping the focused control, and the menu closes after route navigation. Capture screenshots at each width. |
+| Keyboard and dialog | Use only Tab, Shift+Tab, Enter, Space, and Escape through navigation, a form, and a dialog. | Focus is visible, skip link reaches main content, dialog name is announced by browser semantics, focus does not enter hidden content, Escape closes an idle dialog, and focus returns to its trigger. |
+| Error recovery | Stop the API after the page loads, attempt refresh, restart it, and use the retry control. | Existing safe data remains visible with an error state, a retry is available, successful refresh clears the error, and no patient identifier is placed in console output. |
+
+Record date, OS, browser/version, viewport, role, tested routes, pass/fail, console/network errors, and screenshot paths in `TEST_REPORT.md`. A screen-reader pronunciation and contrast review require a separate assistive-technology pass and are not replaced by this checklist.

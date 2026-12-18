@@ -81,6 +81,15 @@ def init_db(db_path: Path = DB_PATH) -> None:
             conn.execute(
                 "ALTER TABLE waiting_list ADD COLUMN preferred_specialization TEXT DEFAULT NULL"
             )
+        if "source_appointment_id" not in waiting_cols:
+            conn.execute(
+                "ALTER TABLE waiting_list ADD COLUMN source_appointment_id INTEGER REFERENCES appointments(id) ON DELETE SET NULL"
+            )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_waiting_source_appointment_open "
+            "ON waiting_list(source_appointment_id) "
+            "WHERE source_appointment_id IS NOT NULL AND status = 'waiting'"
+        )
 
         # Ensure users and audit_logs tables exist if migrating old db
         conn.execute(
@@ -166,6 +175,37 @@ def get_patient_by_id(
             "SELECT * FROM patients WHERE id = ?", (patient_id,)
         ).fetchone()
         return dict(row) if row else None
+
+
+def find_patient_duplicate_candidates(data: dict[str, Any], db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    """Return minimal, staff-reviewable matches by phone, email, or exact name."""
+    def phone_key(value: Any) -> str:
+        return "".join(character for character in str(value or "") if character.isdecimal())
+
+    first_name = " ".join(str(data.get("first_name") or "").casefold().split())
+    last_name = " ".join(str(data.get("last_name") or "").casefold().split())
+    phone = phone_key(data.get("phone"))
+    email = str(data.get("email") or "").strip().casefold()
+    candidates: list[dict[str, Any]] = []
+    for patient in get_patients(db_path=db_path):
+        matches: list[str] = []
+        if len(phone) >= 7 and phone_key(patient.get("phone")) == phone:
+            matches.append("phone")
+        if email and str(patient.get("email") or "").strip().casefold() == email:
+            matches.append("email")
+        existing_first = " ".join(str(patient.get("first_name") or "").casefold().split())
+        existing_last = " ".join(str(patient.get("last_name") or "").casefold().split())
+        if first_name and last_name and existing_first == first_name and existing_last == last_name:
+            matches.append("name")
+        if matches:
+            candidates.append({
+                "id": patient["id"],
+                "full_name": f"{patient['first_name']} {patient['last_name']}",
+                "phone": patient.get("phone"),
+                "email": patient.get("email"),
+                "matched_on": matches,
+            })
+    return sorted(candidates, key=lambda row: (len(row["matched_on"]), -int(row["id"])), reverse=True)
 
 
 def create_patient(data: dict[str, Any], db_path: Path = DB_PATH) -> int:
@@ -447,6 +487,27 @@ def create_blocked_slot(
         (data.get("reason") or "Unavailable").strip(),
     )
     with get_db_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        doctor = conn.execute("SELECT id FROM doctors WHERE id=?", (params[0],)).fetchone()
+        if not doctor:
+            return None, "Physician not found."
+        appointment = conn.execute(
+            """SELECT id, appointment_time, end_time FROM appointments
+               WHERE doctor_id=? AND appointment_date=?
+                 AND status IN ('scheduled', 'confirmed')
+                 AND appointment_time < ? AND end_time > ? LIMIT 1""",
+            (params[0], params[1], params[3], params[2]),
+        ).fetchone()
+        if appointment:
+            return None, f"Cannot block time while appointment #{appointment['id']} is booked."
+        overlap = conn.execute(
+            """SELECT id FROM doctor_blocked_slots
+               WHERE doctor_id=? AND blocked_date=?
+                 AND start_time < ? AND end_time > ? LIMIT 1""",
+            (params[0], params[1], params[3], params[2]),
+        ).fetchone()
+        if overlap:
+            return None, f"Blocked period overlaps existing block #{overlap['id']}."
         cursor = conn.execute(query, params)
         conn.commit()
         return cursor.lastrowid, None
@@ -653,6 +714,19 @@ def create_appointment(
 
     with get_db_connection(db_path) as conn:
         # Atomic double-booking prevention check inside write connection
+        conn.execute("BEGIN IMMEDIATE")
+        patient_conflict = conn.execute(
+            """SELECT id, appointment_time FROM appointments
+               WHERE patient_id = ? AND appointment_date = ?
+                 AND status IN ('scheduled', 'confirmed')
+                 AND appointment_time < ? AND end_time > ? LIMIT 1""",
+            (patient_id, appt_date, end_time, start_time),
+        ).fetchone()
+        if patient_conflict:
+            return (
+                None,
+                f"Patient already has an active appointment #{patient_conflict['id']} at {patient_conflict['appointment_time']}.",
+            )
         conflict_row = conn.execute(
             """
             SELECT id, appointment_time, end_time FROM appointments
@@ -697,6 +771,7 @@ def get_appointments(
         SELECT a.id, a.patient_id, a.doctor_id, a.appointment_date, a.appointment_time,
                a.end_time, a.duration_minutes, a.status, a.predicted_noshow_prob,
                a.risk_category, a.reason_for_visit, a.sms_sent, a.notes, a.created_at,
+               (SELECT c.checked_in_at FROM appointment_checkins c WHERE c.appointment_id = a.id) AS checked_in_at,
                p.first_name AS patient_first_name, p.last_name AS patient_last_name,
                p.phone AS patient_phone, p.age AS patient_age, p.gender AS patient_gender,
                d.name AS doctor_name, d.specialization AS doctor_specialization,
@@ -736,6 +811,7 @@ def get_appointment_by_id(
     """Get complete appointment details by ID."""
     query = """
         SELECT a.*,
+               (SELECT c.checked_in_at FROM appointment_checkins c WHERE c.appointment_id = a.id) AS checked_in_at,
                p.first_name AS patient_first_name, p.last_name AS patient_last_name,
                p.phone AS patient_phone, p.age AS patient_age, p.gender AS patient_gender,
                p.scholarship, p.hypertension, p.diabetes, p.alcoholism, p.disability,
@@ -775,6 +851,39 @@ def get_appointment_history(
     with get_db_connection(db_path) as conn:
         rows = conn.execute(query, params).fetchall()
         return [dict(row) for row in rows]
+
+
+def mark_appointment_arrived(
+    appointment_id: int,
+    staff_user_id: int,
+    db_path: Path = DB_PATH,
+) -> tuple[str, str | None]:
+    """Record one staff check-in without changing the appointment lifecycle status."""
+    with get_db_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        appointment = conn.execute(
+            "SELECT status FROM appointments WHERE id = ?", (appointment_id,)
+        ).fetchone()
+        if not appointment:
+            return "not_found", None
+        if appointment["status"] not in {"scheduled", "confirmed"}:
+            return "ineligible", None
+        existing = conn.execute(
+            "SELECT checked_in_at FROM appointment_checkins WHERE appointment_id = ?",
+            (appointment_id,),
+        ).fetchone()
+        if existing:
+            return "already_checked_in", str(existing["checked_in_at"])
+        conn.execute(
+            "INSERT INTO appointment_checkins (appointment_id, checked_in_by) VALUES (?, ?)",
+            (appointment_id, staff_user_id),
+        )
+        checked_in_at = conn.execute(
+            "SELECT checked_in_at FROM appointment_checkins WHERE appointment_id = ?",
+            (appointment_id,),
+        ).fetchone()["checked_in_at"]
+        conn.commit()
+        return "checked_in", str(checked_in_at)
 
 
 def update_appointment_status(
@@ -877,6 +986,17 @@ def update_appointment(
         appointment_id,
     )
     with get_db_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if new_status in ("scheduled", "confirmed"):
+            patient_conflict = conn.execute(
+                """SELECT id, appointment_time FROM appointments
+                   WHERE patient_id = ? AND appointment_date = ? AND id != ?
+                     AND status IN ('scheduled', 'confirmed')
+                     AND appointment_time < ? AND end_time > ? LIMIT 1""",
+                (data["patient_id"], appt_date, appointment_id, end_time, start_time),
+            ).fetchone()
+            if patient_conflict:
+                return False, f"Patient already has an active appointment #{patient_conflict['id']} at {patient_conflict['appointment_time']}."
         cursor = conn.execute(query, params)
         if cursor.rowcount > 0:
             reason = (
@@ -973,8 +1093,8 @@ def create_waiting_entry(data: dict[str, Any], db_path: Path = DB_PATH) -> int:
     query = """
         INSERT INTO waiting_list (
             patient_id, doctor_id, preferred_specialization, preferred_date,
-            preferred_time_of_day, priority, status, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            preferred_time_of_day, priority, status, notes, source_appointment_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """
     doc_id = data.get("doctor_id") or data.get("preferred_doctor_id")
     params = (
@@ -986,6 +1106,7 @@ def create_waiting_entry(data: dict[str, Any], db_path: Path = DB_PATH) -> int:
         data.get("priority", "normal"),
         data.get("status", "waiting"),
         data.get("notes") or None,
+        int(data["source_appointment_id"]) if data.get("source_appointment_id") else None,
     )
     with get_db_connection(db_path) as conn:
         cursor = conn.execute(query, params)
@@ -2018,6 +2139,8 @@ DEFAULT_CLINIC_SETTINGS: dict[str, str] = {
     "clinic_address": "1200 Medical Innovation Blvd, Suite 400",
     "currency": "USD",
     "consultation_fee": "85",
+    "patient_cancellation_hours": "24",
+    "invoice_number_prefix": "MO",
     "high_risk_threshold": "0.60",
     "auto_sms_enabled": "0",
     "seo_keywords": "medical appointment optimization, AI no-show prediction, clinic scheduling, حجز مواعيد طبية, ذكاء اصطناعي للعيادات",

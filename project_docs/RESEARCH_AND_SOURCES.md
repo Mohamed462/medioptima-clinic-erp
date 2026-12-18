@@ -11,7 +11,7 @@ This document details the inspection, license verification, technical analysis, 
 | **LikithaDudala/medical-appointment-noshow-predictor** | Streamlit, XGBoost | None (`No LICENSE`) | Kaggle CSV (110k rows), pickle artifacts (`model.pkl`, `model_rf.pkl`) | **Reference Only** (Dataset reused) | No explicit open-source license. Custom pickle files have binary dependency issues across Python/sklearn versions. Kaggle dataset is CC0 (Public Domain). |
 | **parulsch/medical_appt_no_show** | Streamlit, Scikit-learn, Joblib | None (`No LICENSE`) | Kaggle CSV (110k rows), `rf.joblib`, `xgb.joblib`, `logreg.joblib` | **Reference Only** (Dataset & Metrics schema) | No LICENSE file in repository root. Demonstrated sound preprocessing pipeline and realistic metrics (AUC ~0.72-0.73). Inspired model evaluation architecture. |
 | **ameye/no-show-predict** | Python scripts, SHAP | None (`No LICENSE` in root) | Tabuk Saudi hospital research scripts | **Reference Only** | Academic clinical trial simulation scripts for hospital policies. Used for policy and waiting-time conceptual insight. |
-| **furkan9akin/Hospital-Appointment-System** | Flask, SQLite | None (`No LICENSE`) | SQLite schema, HTML templates | **Reference Only** | Clean SQLite schema structure with foreign keys, status tracking table, and conflict detection logic. Re-implemented natively in Streamlit/Python. |
+| **furkan9akin/Hospital-Appointment-System** | Flask, SQLite | None (`No LICENSE`) | SQLite schema, HTML templates | **Reference Only** | Clean SQLite schema structure with foreign keys, status tracking table, and conflict detection logic. The original prototype used Python; the supported UI is now Next.js + Starlette, with shared scheduling/domain logic in Python. |
 | **aisyahnadhirahwork/csp-scheduling-system** | Django, OR-Tools CP-SAT | None in backend (`No LICENSE`) | CSP solver (`solver.py`), load test commands | **Reference Only** | Solid mathematical reference for doctor availability intervals, blocked slots, and soft-constraint penalty scoring. Implemented natively in Python without Django overhead. |
 | **kingsleyonoh/Healthcare-Appointment-Slot-Optimizer** | FastAPI, Docker | **GNU AGPL v3.0** | Complex containerized stack | **Excluded (Do NOT reuse code)** | Heavy microservice architecture that violates the simplicity mandate; strict AGPL license imposes restrictive viral terms. |
 
@@ -27,6 +27,8 @@ This document details the inspection, license verification, technical analysis, 
 ---
 
 ## 3. Architecture & Technical Decision
+
+The repository has since moved from the original Streamlit prototype to a Next.js App Router frontend with a Starlette API. See `ARCHITECTURE.md` for the current supported application path. Streamlit-related candidate history below is research context only.
 
 In accordance with Section 4 of the project brief:
 1. Since neither candidate 1 nor candidate 2 provides an explicit permissible open-source license, we **do not copy proprietary or unlicensed code**.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -133,7 +134,7 @@ def install_dependencies(python: Path, npm: str) -> None:
 
 
 def wait_for(
-    url: str, process: subprocess.Popen[bytes], label: str, seconds: int = 45
+    url: str, process: subprocess.Popen[bytes], label: str, seconds: int = 150
 ) -> None:
     deadline = time.monotonic() + seconds
     last_error = "لم يرد الخادم بعد"
@@ -141,7 +142,7 @@ def wait_for(
         if process.poll() is not None:
             fail(f"توقف {label} أثناء بدء التشغيل (رمز الخروج {process.returncode}).")
         try:
-            with urllib.request.urlopen(url, timeout=2) as response:
+            with urllib.request.urlopen(url, timeout=30) as response:
                 if response.status == 200:
                     print(f"✓ {label} يعمل: {url}", flush=True)
                     return
@@ -153,9 +154,9 @@ def wait_for(
 
 def stop_processes() -> None:
     for process in reversed(processes):
-        if process.poll() is not None:
-            continue
         if os.name == "nt":
+            if process.poll() is not None:
+                continue
             subprocess.run(
                 ["taskkill", "/PID", str(process.pid), "/T", "/F"],
                 stdout=subprocess.DEVNULL,
@@ -163,12 +164,30 @@ def stop_processes() -> None:
                 check=False,
             )
         else:
-            process.terminate()
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
     for process in reversed(processes):
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            process.kill()
+            if os.name == "nt":
+                process.kill()
+            else:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+
+
+def open_browser(url: str) -> None:
+    """Open the app unless the caller explicitly disabled browser launching."""
+    if os.environ.get("BROWSER", "").strip().casefold() in {"none", "0", "false"}:
+        print("فتح المتصفح متوقف حسب الإعداد.", flush=True)
+        return
+    webbrowser.open(url)
 
 
 def main() -> None:
@@ -209,6 +228,7 @@ def main() -> None:
         ],
         cwd=ROOT,
         env=env,
+        start_new_session=os.name != "nt",
     )
     processes.append(api)
     wait_for(f"{API_URL}/healthz", api, "واجهة البيانات")
@@ -220,13 +240,14 @@ def main() -> None:
         ),
         cwd=FRONTEND,
         env=env,
+        start_new_session=os.name != "nt",
     )
     processes.append(web)
     wait_for(WEB_URL, web, "واجهة MediOptima")
 
     print("\nتم تشغيل MediOptima. أوقفه بالضغط على Ctrl+C.", flush=True)
     print(f"الواجهة: {WEB_URL}\nالخادم: {API_URL}/healthz", flush=True)
-    webbrowser.open(WEB_URL)
+    open_browser(WEB_URL)
     while True:
         if api.poll() is not None:
             fail("توقف خادم البيانات.")

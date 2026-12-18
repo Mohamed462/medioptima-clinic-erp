@@ -1,150 +1,63 @@
-# System Architecture
+# MediOptima architecture
 
-## Overview
-The **AI-Based Medical Appointment Optimization Platform** is architected as a modular, unified application built on Python, Streamlit, and SQLite.
+## Supported application path
 
-```
-AI-Based Medical Appointment Optimization Platform/
-│
-├── app.py                      # Main Streamlit orchestration & sidebar navigation
-├── requirements.txt            # Locked Python dependencies
-├── README.md                   # Comprehensive user and developer guide
-├── run.bat                     # Windows execution helper
-├── run.sh                      # Linux/macOS execution helper
-│
-├── database/
-│   ├── __init__.py
-│   ├── db.py                   # SQLite connection manager, queries, and migrations
-│   └── schema.sql              # Relational DDL (patients, doctors, appointments, waiting_list, status_history)
-│
-├── modules/
-│   ├── __init__.py
-│   ├── dashboard.py            # KPI cards & interactive Plotly visual analytics
-│   ├── patients.py             # Patient CRUD and historical records
-│   ├── doctors.py              # Doctor CRUD, working hours, specialties
-│   ├── appointments.py         # Appointment booking with conflict prevention
-│   ├── no_show_prediction.py   # Machine learning inference & risk explanation
-│   ├── waiting_time.py         # Explainable waiting time queuing model
-│   └── slot_optimizer.py       # Constraint-based slot ranking & backfill engine
-│
-├── ml/
-│   ├── __init__.py
-│   ├── train.py                # Reproducible ML training pipeline (Stratified K-Fold, Evaluation)
-│   └── evaluate.py             # Validation script generating metrics and confusion matrix
-│
-├── models/
-│   ├── noshow_model.joblib     # Serialized Scikit-Learn Pipeline
-│   └── model_metadata.json     # Hyperparameters, test metrics (ROC-AUC, F1, Recall), feature weights
-│
-├── data/
-│   ├── medical_appointments_dataset.csv  # 110k Kaggle appointments dataset (CC0)
-│   └── sample_seed.json        # Initial clinic demonstration seed data
-│
-├── assets/
-│   └── styles.css              # Custom healthcare design system CSS
-│
-├── tests/
-│   ├── __init__.py
-│   ├── test_database.py        # Database schema, CRUD, and transaction tests
-│   ├── test_appointments.py    # Double-booking and boundary conflict tests
-│   ├── test_prediction.py      # ML pipeline inference and edge case tests
-│   └── test_optimizer.py       # Slot generator and waiting-time solver tests
-│
-└── project_docs/
-    ├── MASTER_PLAN.md
-    ├── ARCHITECTURE.md
-    ├── TASK_BOARD.md
-    ├── RESEARCH_AND_SOURCES.md
-    ├── TECHNICAL_DECISIONS.md
-    ├── TEST_REPORT.md
-    ├── PROGRESS_LOG.md
-    └── KNOWN_ISSUES.md
-```
-
-## Relational Data Model (SQLite)
+The supported web application is a Next.js App Router frontend, a Starlette ASGI API, and a local SQLite database. `setup_and_run.py` starts the two services; the frontend is served on port 3000 and the API on port 8000 by default. Next.js forwards same-origin `/api/*` requests to `MEDIOPTIMA_API_ORIGIN`.
 
 ```mermaid
-erDiagram
-    PATIENTS ||--o{ APPOINTMENTS : has
-    DOCTORS ||--o{ APPOINTMENTS : attends
-    DOCTORS ||--o{ DOCTOR_BLOCKED_SLOTS : blocks
-    APPOINTMENTS ||--o{ APPOINTMENT_STATUS_HISTORY : logs
-    PATIENTS ||--o{ WAITING_LIST : requests
-    DOCTORS ||--o{ WAITING_LIST : targets
-
-    PATIENTS {
-        int id PK
-        string first_name
-        string last_name
-        string gender
-        int age
-        string phone
-        string email
-        int scholarship
-        int hypertension
-        int diabetes
-        int alcoholism
-        int disability
-        timestamp created_at
-    }
-
-    DOCTORS {
-        int id PK
-        string name
-        string specialization
-        string working_days
-        string start_time
-        string end_time
-        string break_start
-        string break_end
-        int slot_duration_minutes
-        int current_delay_minutes
-        string phone
-        string email
-    }
-
-    DOCTOR_BLOCKED_SLOTS {
-        int id PK
-        int doctor_id FK
-        date blocked_date
-        time start_time
-        time end_time
-        string reason
-        timestamp created_at
-    }
-
-    APPOINTMENTS {
-        int id PK
-        int patient_id FK
-        int doctor_id FK
-        date appointment_date
-        time appointment_time
-        int duration_minutes
-        string status
-        float predicted_noshow_prob
-        string risk_category
-        int sms_sent
-        string notes
-        timestamp created_at
-    }
-
-    WAITING_LIST {
-        int id PK
-        int patient_id FK
-        int doctor_id FK
-        date preferred_date
-        string preferred_time_of_day
-        int priority
-        string status
-        timestamp requested_at
-    }
-
-    APPOINTMENT_STATUS_HISTORY {
-        int id PK
-        int appointment_id FK
-        string old_status
-        string new_status
-        timestamp changed_at
-        string reason
-    }
+flowchart LR
+    Browser[Browser: Arabic RTL or English LTR]
+    Web[Next.js frontend\nfrontend/app]
+    API[Starlette API\nserver.py]
+    DB[(SQLite\nsingle clinic/demo)]
+    Domain[Python domain modules\nscheduling, wait time, prediction]
+    Model[Saved no-show model\nmodels + metadata]
+    Browser --> Web
+    Web -->|same-origin /api/* proxy| API
+    API --> DB
+    API --> Domain
+    Domain --> Model
+    Domain --> DB
 ```
+
+## Repository responsibilities
+
+- `frontend/app/`: bilingual application UI, responsive styles, forms, and browser-side API calls.
+- `frontend/next.config.ts`: forwards `/api/*` to the configured Starlette origin.
+- `server.py`: Starlette routes, session authentication, role checks, input handling, JSON responses, and demo startup.
+- `database/db.py`, `database/billing.py`, `database/schema.sql`: SQLite access, clinic records, appointment check-in events, invoices, and payment ledger entries. Check-in is recorded separately from appointment completion/status.
+- `modules/`: scheduling, waiting-time, and model logic used by the API. Several modules still contain unused Streamlit view functions; `app.py`, `templates/`, `static/`, and those view functions are a legacy prototype, not the supported frontend.
+- `models/`, `ml/`, and `data/`: checked-in model artifact/metadata, training script, and public historical training data.
+
+## Route-level role summary
+
+The API is the authorization boundary; `ROLE_ROUTES` controls navigation visibility only. Every mutation and sensitive read must still pass its route handler's server-side role and record-ownership checks. This summary describes the current implementation, not an independent security certification. `admin` has all workspace routes. `doctor` has dashboard, appointments, patients (linked scope), prediction, waiting, and clinic workspace. `receptionist` has dashboard, appointments, patients, doctors, waiting, optimizer, clinic workspace, and billing. `patient` has the patient portal only. Signup is disabled by default; account administration, audit export, clinic settings, and database backup are admin-only. Invoice creation and payment entry are admin/receptionist; payment reversal and invoice void are admin-only. Patient/physician data and appointment endpoints apply additional ownership/scope checks.
+
+For the authoritative endpoint-to-handler mapping, see the `routes` list and `_require_roles` calls in `server.py`; these must be re-audited whenever a route or permission changes. Run `.venv/bin/python -m pytest -q tests/test_server_api.py tests/test_auth.py` for the current automated authorization coverage.
+
+## State, identity, and access
+
+SQLite is the supported persistence option for a local synthetic demo and a single-clinic workspace. The schema has no clinic/tenant key. It is not an isolated multi-clinic data store, and no PostgreSQL adapter or migration exists.
+
+Starlette sessions are signed cookies with a seven-day lifetime and `SameSite=Lax`; production sets `Secure` cookies and requires `MEDIOPTIMA_SESSION_SECRET` and `MEDIOPTIMA_ALLOWED_ORIGINS`. API handlers check role permissions server-side, and patient/physician handlers additionally scope records to linked identities. Cross-origin mutations are rejected when the configured origin list is present. Login rate limits are held in process memory and do not coordinate across workers.
+
+Demo mode seeds synthetic clinic records and permits local workspace entry. The web UI labels this as a demo and warns against entering real patient data. Disable demo mode and signup for production; those switches do not by themselves provide tenant isolation, backup/recovery, or production operations.
+
+## Product behavior boundaries
+
+- The no-show model is an advisory score based on public historical Brazilian outpatient data. It must not make diagnosis, access, scheduling, or outreach decisions automatically. Evaluation evidence and limitations are in [MODEL_CARD.md](MODEL_CARD.md).
+- Appointment reminders are not delivered by the application. The WhatsApp composer prepares editable text and opens WhatsApp for a staff member to review; no message provider, consent tracking, or delivery receipt is integrated. SMS delivery endpoints are disabled.
+- Billing stores invoices and manually recorded payments in a ledger. It does not charge a card, transfer funds, reconcile a bank, process insurance, or calculate payroll.
+- Inventory, procurement, payroll, and insurance claims are not implemented modules.
+- Backups are SQLite file downloads from the local admin route, not a scheduled, encrypted, verified backup and restore service.
+
+## Local verification
+
+```sh
+.venv/bin/python -m pytest -q tests
+cd frontend && npm run lint && npm run build
+```
+
+These checks validate local code paths and compilation only. They do not establish clinical validity, multi-tenant isolation, or production readiness.
+
+`./run_demo_isolated.sh` is a Linux/macOS convenience entry point that sets `MEDIOPTIMA_DB_PATH` to a new temporary directory for the session and removes that directory when the launcher exits. `./run.sh` retains the configured local database behavior. On Windows, `run.bat` starts the same Python setup/launcher, and `scripts/smoke_windows.ps1` exercises it with a temporary synthetic database for CI or local checks.

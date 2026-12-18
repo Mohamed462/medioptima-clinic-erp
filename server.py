@@ -13,7 +13,9 @@ import io
 import json
 import math
 import os
+import re
 import secrets
+import sqlite3
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -34,6 +36,16 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+from database.billing import (
+    DuplicateInvoiceNumberError,
+    add_payment,
+    cash_collection_summary,
+    create_invoice,
+    get_invoice,
+    list_invoices,
+    reverse_payment,
+    void_invoice,
+)
 from database.db import (
     DB_PATH,
     authenticate_user,
@@ -50,6 +62,7 @@ from database.db import (
     delete_patient,
     delete_user_account,
     delete_waiting_entry,
+    find_patient_duplicate_candidates,
     get_appointment_by_id,
     get_appointment_history,
     get_appointments,
@@ -67,6 +80,7 @@ from database.db import (
     has_active_appointments_for_patient,
     init_db,
     log_audit,
+    mark_appointment_arrived,
     reset_demo_data,
     reset_user_password,
     seed_default_users_if_empty,
@@ -81,7 +95,6 @@ from database.db import (
     update_user_account,
     update_waiting_status,
 )
-from database.billing import add_payment, create_invoice, get_invoice, list_invoices, void_invoice
 from modules.no_show_prediction import (
     ModelUnavailableError,
     load_model_and_metadata,
@@ -185,6 +198,98 @@ def _resolve_lang(request: Request) -> str:
     if sess_lang in ("ar", "en"):
         return sess_lang
     return "ar"
+
+
+def _text_limit_errors(body: dict[str, Any], limits: dict[str, int]) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    for field, limit in limits.items():
+        value = body.get(field)
+        if value is not None and len(str(value)) > limit:
+            errors[field] = "too_long"
+    return errors
+
+
+def _email_error(body: dict[str, Any]) -> str | None:
+    email = str(body.get("email") or "").strip()
+    if not email:
+        return None
+    return None if re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) else "invalid_email"
+
+
+def _field_validation_response(fields: dict[str, str], lang: str) -> JSONResponse:
+    return JSONResponse(
+        {
+            "ok": False,
+            "error": tr("Check the highlighted fields and try again.", "راجع الحقول المحددة وحاول مرة أخرى.", lang),
+            "error_code": "VALIDATION_ERROR",
+            "field_errors": fields,
+        },
+        status_code=400,
+    )
+
+
+def _validate_patient_fields(body: dict[str, Any], *, creating: bool) -> dict[str, str]:
+    errors = _text_limit_errors(
+        body,
+        {
+            "first_name": 80, "last_name": 80, "phone": 30, "email": 120,
+            "notes": 1000, "date_of_birth": 10, "address": 250,
+            "emergency_contact_name": 120, "emergency_contact_phone": 30,
+        },
+    )
+    for field in (("first_name", "last_name", "phone") if creating else ("first_name", "phone")):
+        if not str(body.get(field) or "").strip():
+            errors[field] = "required"
+    email_error = _email_error(body)
+    if email_error:
+        errors["email"] = email_error
+    if str(body.get("gender") or "F").upper() not in {"F", "M", "OTHER"}:
+        errors["gender"] = "invalid_choice"
+    age_value = body.get("age", 35)
+    try:
+        if isinstance(age_value, bool) or int(age_value) != float(age_value) or not 0 <= int(age_value) <= 125:
+            errors["age"] = "out_of_range"
+    except (TypeError, ValueError, OverflowError):
+        errors["age"] = "invalid_number"
+    language = str(body.get("preferred_language") or "ar")
+    if language not in {"ar", "en"}:
+        errors["preferred_language"] = "invalid_choice"
+    dob = str(body.get("date_of_birth") or "").strip()
+    if dob:
+        try:
+            date.fromisoformat(dob)
+        except ValueError:
+            errors["date_of_birth"] = "invalid_date"
+    return errors
+
+
+def _validate_doctor_fields(body: dict[str, Any]) -> dict[str, str]:
+    errors = _text_limit_errors(
+        body,
+        {"name": 120, "specialization": 100, "phone": 30, "email": 120, "room_number": 30, "working_days": 120},
+    )
+    for field in ("name", "phone"):
+        if not str(body.get(field) or "").strip():
+            errors[field] = "required"
+    if "specialization" in body and not str(body.get("specialization") or "").strip():
+        errors["specialization"] = "required"
+    email_error = _email_error(body)
+    if email_error:
+        errors["email"] = email_error
+    raw_days = str(body.get("working_days") or "Monday,Tuesday,Wednesday,Thursday,Friday")
+    days = [day.strip() for day in raw_days.split(",") if day.strip()]
+    valid_days = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
+    if not days or not set(days).issubset(valid_days) or len(days) != len(set(days)):
+        errors["working_days"] = "invalid_choice"
+    for field, minimum, maximum in (("slot_duration_minutes", 10, 120), ("current_delay_minutes", 0, 180)):
+        if body.get(field) in (None, ""):
+            continue
+        try:
+            if isinstance(body[field], bool) or not minimum <= int(body[field]) <= maximum or int(body[field]) != float(body[field]):
+                errors[field] = "out_of_range"
+        except (TypeError, ValueError, OverflowError):
+            errors[field] = "invalid_number"
+    return errors
 
 
 def _current_user(request: Request) -> dict[str, Any] | None:
@@ -1002,6 +1107,9 @@ async def api_patients_create(request: Request) -> JSONResponse:
         return err
     lang = _resolve_lang(request)
     body = await _read_json(request)
+    field_errors = _validate_patient_fields(body, creating=True)
+    if field_errors:
+        return _field_validation_response(field_errors, lang)
     first_name = str(body.get("first_name") or "").strip()
     last_name = str(body.get("last_name") or "").strip()
     phone = str(body.get("phone") or "").strip()
@@ -1021,7 +1129,7 @@ async def api_patients_create(request: Request) -> JSONResponse:
         {
             "first_name": first_name,
             "last_name": last_name,
-            "gender": str(body.get("gender") or "F").upper(),
+            "gender": "Other" if str(body.get("gender") or "F").lower() == "other" else str(body.get("gender") or "F").upper(),
             "age": max(0, min(120, int(body.get("age") or 35))),
             "phone": phone,
             "email": str(body.get("email") or "").strip(),
@@ -1049,6 +1157,20 @@ async def api_patients_create(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True, "id": pid})
 
 
+async def api_patients_possible_duplicates(request: Request) -> JSONResponse:
+    _, err = _require_roles(request, {"admin", "receptionist"})
+    if err:
+        return err
+    body = await _read_json(request)
+    candidates = find_patient_duplicate_candidates({
+        "first_name": str(body.get("first_name") or "").strip(),
+        "last_name": str(body.get("last_name") or "").strip(),
+        "phone": str(body.get("phone") or "").strip(),
+        "email": str(body.get("email") or "").strip(),
+    })
+    return JSONResponse({"ok": True, "candidates": candidates})
+
+
 async def api_patients_update(request: Request) -> JSONResponse:
     user, err = _require_roles(request, {"admin", "receptionist", "doctor"})
     if err:
@@ -1058,6 +1180,9 @@ async def api_patients_update(request: Request) -> JSONResponse:
     if user and not _doctor_can_access_patient(user, pid):
         return JSONResponse({"ok": False, "error": "Forbidden patient record."}, status_code=403)
     body = await _read_json(request)
+    field_errors = _validate_patient_fields(body, creating=False)
+    if field_errors:
+        return _field_validation_response(field_errors, lang)
     fn = str(body.get("first_name") or "").strip()
     ln = str(body.get("last_name") or "").strip()
     ph = str(body.get("phone") or "").strip()
@@ -1078,7 +1203,7 @@ async def api_patients_update(request: Request) -> JSONResponse:
         {
             "first_name": fn,
             "last_name": ln,
-            "gender": str(body.get("gender") or "F").upper(),
+            "gender": "Other" if str(body.get("gender") or "F").lower() == "other" else str(body.get("gender") or "F").upper(),
             "age": max(0, min(120, int(body.get("age") or 35))),
             "phone": ph,
             "email": str(body.get("email") or "").strip(),
@@ -1127,6 +1252,11 @@ async def api_patient_profile(request: Request) -> JSONResponse:
     if not patient:
         return JSONResponse({"ok": False, "error": "Patient not found."}, status_code=404)
     appointments = get_appointments(patient_id=patient_id)
+    if user["role"] == "patient":
+        patient = {key: value for key, value in patient.items() if key != "notes"}
+        for appointment in appointments:
+            for internal_field in ("notes", "predicted_noshow_prob", "risk_category"):
+                appointment.pop(internal_field, None)
     invoices = [inv for inv in list_invoices() if inv["patient_id"] == patient_id] if user["role"] in {"admin", "receptionist"} else []
     return JSONResponse({"ok": True, "patient": patient, "appointments": appointments, "invoices": invoices})
 
@@ -1153,6 +1283,19 @@ async def api_invoices_list(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True, "invoices": list_invoices()})
 
 
+async def api_cash_collection_summary(request: Request) -> JSONResponse:
+    _user, err = _require_roles(request, {"admin", "receptionist"})
+    if err:
+        return err
+    day = str(request.query_params.get("date") or date.today().isoformat())
+    try:
+        date.fromisoformat(day)
+        rows = cash_collection_summary(day)
+    except ValueError:
+        return JSONResponse({"ok": False, "error_code": "INVALID_DATE", "error": "Date must use YYYY-MM-DD."}, status_code=400)
+    return JSONResponse({"ok": True, "date": day, "collections": rows})
+
+
 async def api_invoice_create(request: Request) -> JSONResponse:
     user, err = _require_roles(request, {"admin", "receptionist"})
     if err:
@@ -1170,7 +1313,12 @@ async def api_invoice_create(request: Request) -> JSONResponse:
         invoice = create_invoice(patient_id=patient_id, doctor_id=doctor_id, appointment_id=appointment_id,
             items=body.get("items") or [], discount=body.get("discount", 0), tax_rate=body.get("tax_rate", 0),
             issue_date=body.get("issue_date"), due_date=body.get("due_date"), currency=body.get("currency", "EGP"),
-            notes=body.get("notes", ""), created_by=user["id"])
+            notes=body.get("notes", ""), invoice_prefix=get_clinic_settings().get("invoice_number_prefix", "MO"), created_by=user["id"])
+    except DuplicateInvoiceNumberError as exc:
+        return JSONResponse(
+            {"ok": False, "error_code": "DUPLICATE_INVOICE_NUMBER", "error": str(exc)},
+            status_code=409,
+        )
     except (ValueError, TypeError, KeyError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     log_audit(user["username"], "CREATE_INVOICE", f"Created invoice {invoice['invoice_number']}.", user_id=user["id"])
@@ -1213,6 +1361,27 @@ async def api_invoice_void(request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "error": "Invoice not found."}, status_code=404)
     log_audit(user["username"], "VOID_INVOICE", f"Voided invoice {invoice['invoice_number']}.", user_id=user["id"])
     return JSONResponse({"ok": True, "invoice": invoice})
+
+
+async def api_invoice_payment_reverse(request: Request) -> JSONResponse:
+    user, err = _require_roles(request, {"admin"})
+    if err:
+        return err
+    assert user is not None
+    invoice_id = int(request.path_params["invoice_id"])
+    payment_id = int(request.path_params["payment_id"])
+    invoice = get_invoice(invoice_id)
+    if not invoice or not any(int(p["id"]) == payment_id for p in invoice["payments"]):
+        return JSONResponse({"ok": False, "error": "Payment not found for this invoice."}, status_code=404)
+    body = await _read_json(request)
+    try:
+        corrected = reverse_payment(payment_id, reason=str(body.get("reason") or ""), created_by=user["id"])
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    if not corrected:
+        return JSONResponse({"ok": False, "error": "Payment not found."}, status_code=404)
+    log_audit(user["username"], "REVERSE_INVOICE_PAYMENT", f"Reversed payment #{payment_id} on {corrected['invoice_number']}: {str(body.get('reason') or '').strip()[:250]}", user_id=user["id"])
+    return JSONResponse({"ok": True, "invoice": corrected})
 
 
 async def api_patients_delete(request: Request) -> JSONResponse:
@@ -1366,6 +1535,9 @@ async def api_doctors_create(request: Request) -> JSONResponse:
         return err
     lang = _resolve_lang(request)
     body = await _read_json(request)
+    field_errors = _validate_doctor_fields({"specialization": body.get("specialization") or "General Practice", **body})
+    if field_errors:
+        return _field_validation_response(field_errors, lang)
     name = str(body.get("name") or "").strip()
     phone = str(body.get("phone") or "").strip()
     if not name or not phone:
@@ -1439,6 +1611,26 @@ async def api_doctors_update(request: Request) -> JSONResponse:
         )
     body = await _read_json(request)
     merged = {**doc, **body}
+    lang = _resolve_lang(request)
+    field_errors = _validate_doctor_fields(merged)
+    if field_errors:
+        return _field_validation_response(field_errors, lang)
+    if not str(merged.get("name") or "").strip() or not str(merged.get("phone") or "").strip() or not str(merged.get("specialization") or "").strip():
+        return JSONResponse({"ok": False, "error": tr("Physician name, specialty, and phone are required.", "اسم الطبيب والتخصص والهاتف مطلوبة.", lang)}, status_code=400)
+    try:
+        slot_duration = int(merged.get("slot_duration_minutes") or 30)
+        start = _minutes_between("00:00", str(merged.get("start_time") or ""))
+        end = _minutes_between("00:00", str(merged.get("end_time") or ""))
+        break_start = _minutes_between("00:00", str(merged.get("break_start") or ""))
+        break_end = _minutes_between("00:00", str(merged.get("break_end") or ""))
+    except (TypeError, ValueError):
+        return JSONResponse({"ok": False, "error": tr("Clinic times or slot duration are invalid.", "أوقات العيادة أو مدة الموعد غير صالحة.", lang)}, status_code=400)
+    if not 10 <= slot_duration <= 120 or not start < end or not start <= break_start < break_end <= end:
+        return JSONResponse({"ok": False, "error": tr("Slot duration must be 10–120 minutes and the break must fall within working hours.", "يجب أن تكون مدة الموعد بين 10 و120 دقيقة وأن تقع الاستراحة ضمن ساعات العمل.", lang)}, status_code=400)
+    valid_days = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
+    days = set(filter(None, str(merged.get("working_days") or "").split(",")))
+    if not days or not days.issubset(valid_days):
+        return JSONResponse({"ok": False, "error": tr("Choose at least one valid working day.", "اختر يوم عمل صالحًا واحدًا على الأقل.", lang)}, status_code=400)
     ok = update_doctor(did, merged)
     if ok and user:
         log_audit(
@@ -1526,14 +1718,16 @@ async def api_blocked_create(request: Request) -> JSONResponse:
     requested_doctor = int(body.get("doctor_id") or 0)
     if user and user["role"] == "doctor" and requested_doctor != int(user["doctor_id"]):
         return JSONResponse({"ok": False, "error": "A physician can only block their own schedule."}, status_code=403)
-    ok, msg, bid = create_blocked_slot(
-        doctor_id=requested_doctor,
-        blocked_date=str(body.get("blocked_date") or ""),
-        start_time=str(body.get("start_time") or ""),
-        end_time=str(body.get("end_time") or ""),
-        reason=str(body.get("reason") or "Blocked"),
+    bid, msg = create_blocked_slot(
+        {
+            "doctor_id": requested_doctor,
+            "blocked_date": str(body.get("blocked_date") or ""),
+            "start_time": str(body.get("start_time") or ""),
+            "end_time": str(body.get("end_time") or ""),
+            "reason": str(body.get("reason") or "Blocked"),
+        }
     )
-    if not ok:
+    if not bid:
         return JSONResponse(
             {"ok": False, "error": t_db_error(msg or "Invalid block", lang)},
             status_code=400,
@@ -1607,6 +1801,16 @@ def _filtered_appointments(
         patient_id=patient_id,
         risk_category=qp.get("risk") or None,
     )
+    query = str(qp.get("q") or "").strip().casefold()
+    if query:
+        searchable_fields = (
+            "id", "patient_first_name", "patient_last_name", "patient_phone",
+            "doctor_name", "appointment_date", "appointment_time", "status",
+        )
+        appts = [
+            row for row in appts
+            if query in " ".join(str(row.get(key) or "") for key in searchable_fields).casefold()
+        ]
     date_from = qp.get("date_from")
     date_to = qp.get("date_to")
     if date_from:
@@ -1631,6 +1835,10 @@ async def api_appointments_list(request: Request) -> JSONResponse:
     lang = _resolve_lang(request)
     assert user is not None
     rows = [_enrich_appointment(a, lang) for a in _filtered_appointments(request, user)]
+    if user["role"] == "patient":
+        for row in rows:
+            for internal_field in ("notes", "predicted_noshow_prob", "risk_category", "risk_label", "prob_pct", "factors"):
+                row.pop(internal_field, None)
     return JSONResponse({"ok": True, "appointments": rows})
 
 
@@ -1650,6 +1858,13 @@ async def api_appointments_create(request: Request) -> JSONResponse:
     doctor_id = int(body.get("doctor_id") or 0)
     if user["role"] == "doctor" and doctor_id != int(user["doctor_id"]):
         return JSONResponse({"ok": False, "error": "A physician can only book on their own schedule."}, status_code=403)
+    requested_status = str(body.get("status") or "")
+    if user["role"] == "patient":
+        appointment_status = "confirmed"
+    else:
+        appointment_status = requested_status or "scheduled"
+        if appointment_status not in {"scheduled", "confirmed"}:
+            return JSONResponse({"ok": False, "error": "New appointments must be scheduled or confirmed."}, status_code=400)
     appt_date = str(body.get("appointment_date") or "")
     appt_time = str(body.get("appointment_time") or "")
     pat = get_patient_by_id(patient_id)
@@ -1688,10 +1903,7 @@ async def api_appointments_create(request: Request) -> JSONResponse:
             "appointment_time": appt_time,
             "end_time": calculate_end_time(appt_time, duration),
             "duration_minutes": duration,
-            "status": str(
-                body.get("status")
-                or ("confirmed" if user["role"] == "patient" else "scheduled")
-            ),
+            "status": appointment_status,
             "predicted_noshow_prob": pred["probability"],
             "risk_category": pred["risk_category"],
             "reason_for_visit": str(body.get("reason_for_visit") or "").strip(),
@@ -1733,6 +1945,8 @@ async def api_appointments_update(request: Request) -> JSONResponse:
     doctor_id = int(body.get("doctor_id") or existing["doctor_id"])
     if user["role"] == "doctor" and doctor_id != int(user["doctor_id"]):
         return JSONResponse({"ok": False, "error": "A physician can only book on their own schedule."}, status_code=403)
+    if user["role"] == "doctor" and not _doctor_can_access_patient(user, patient_id):
+        return JSONResponse({"ok": False, "error": "Forbidden patient record."}, status_code=403)
     appt_date = str(body.get("appointment_date") or existing["appointment_date"])
     appt_time = str(body.get("appointment_time") or existing["appointment_time"])
     doc = get_doctor_by_id(doctor_id)
@@ -1791,6 +2005,91 @@ async def api_appointments_update(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
+async def api_appointments_reschedule(request: Request) -> JSONResponse:
+    user, err = _require_roles(request, {"admin", "doctor", "receptionist"})
+    if err:
+        return err
+    assert user is not None
+    aid = int(request.path_params["appt_id"])
+    existing = get_appointment_by_id(aid)
+    if not existing:
+        return JSONResponse({"ok": False, "error": "Appointment not found."}, status_code=404)
+    if not _doctor_can_access_appointment(user, existing):
+        return JSONResponse({"ok": False, "error": "Forbidden appointment."}, status_code=403)
+    if existing["status"] not in {"scheduled", "confirmed"}:
+        return JSONResponse({"ok": False, "error": "Only active appointments can be rescheduled."}, status_code=409)
+    body = await _read_json(request)
+    target_date = str(body.get("appointment_date") or "").strip()
+    target_time = str(body.get("appointment_time") or "").strip()
+    try:
+        parsed_date = date.fromisoformat(target_date)
+        _minutes_between("00:00", target_time)
+    except ValueError:
+        return JSONResponse({"ok": False, "error_code": "INVALID_RESCHEDULE_SLOT", "error": "Enter a valid appointment date and time."}, status_code=400)
+    if parsed_date < date.today():
+        return JSONResponse({"ok": False, "error_code": "PAST_APPOINTMENT_DATE", "error": "Appointments cannot be moved to a past date."}, status_code=400)
+    duration = int(existing.get("duration_minutes") or 30)
+    ok, error = update_appointment(aid, {
+        "patient_id": existing["patient_id"], "doctor_id": existing["doctor_id"],
+        "appointment_date": target_date, "appointment_time": target_time,
+        "end_time": calculate_end_time(target_time, duration), "duration_minutes": duration,
+        "status": existing["status"], "reason_for_visit": existing.get("reason_for_visit"),
+        "sms_sent": existing.get("sms_sent", 0), "notes": existing.get("notes"),
+        "predicted_noshow_prob": existing.get("predicted_noshow_prob"),
+        "risk_category": existing.get("risk_category"),
+    })
+    if not ok:
+        return JSONResponse({"ok": False, "error_code": "RESCHEDULE_CONFLICT", "error": t_db_error(error or "Unable to reschedule", _resolve_lang(request))}, status_code=409)
+    log_audit(user["username"], "RESCHEDULE_APPT", f"Rescheduled appointment #{aid} to {target_date} {target_time}.", user_id=user["id"])
+    return JSONResponse({"ok": True, "appointment": get_appointment_by_id(aid)})
+
+
+async def api_appointment_reschedule_request(request: Request) -> JSONResponse:
+    user, err = _require_roles(request, {"patient"})
+    if err:
+        return err
+    assert user is not None
+    appointment_id = int(request.path_params["appt_id"])
+    appointment = get_appointment_by_id(appointment_id)
+    if not appointment:
+        return JSONResponse({"ok": False, "error": "Appointment not found."}, status_code=404)
+    if not user.get("patient_id") or int(appointment["patient_id"]) != int(user["patient_id"]):
+        return JSONResponse({"ok": False, "error": "Forbidden appointment."}, status_code=403)
+    if appointment["status"] not in {"scheduled", "confirmed"} or appointment["appointment_date"] < date.today().isoformat():
+        return JSONResponse({"ok": False, "error": "Only upcoming active appointments can be changed."}, status_code=409)
+    body = await _read_json(request)
+    preferred_date = str(body.get("preferred_date") or "").strip() or None
+    if preferred_date:
+        try:
+            parsed = date.fromisoformat(preferred_date)
+        except ValueError:
+            return JSONResponse({"ok": False, "error_code": "INVALID_PREFERRED_DATE", "error": "Enter a valid preferred date."}, status_code=400)
+        if parsed < date.today():
+            return JSONResponse({"ok": False, "error_code": "PAST_PREFERRED_DATE", "error": "The preferred date must be today or later."}, status_code=400)
+    time_window = str(body.get("preferred_time_of_day") or "any").strip().lower()
+    if time_window not in {"any", "morning", "afternoon"}:
+        return JSONResponse({"ok": False, "error_code": "INVALID_TIME_WINDOW", "error": "Choose a valid time window."}, status_code=400)
+    active_requests = get_waiting_list(status="waiting")
+    if any(int(row.get("source_appointment_id") or 0) == appointment_id for row in active_requests):
+        return JSONResponse({"ok": False, "error_code": "REQUEST_ALREADY_OPEN", "error": "A reschedule request is already open for this appointment."}, status_code=409)
+    try:
+        request_id = create_waiting_entry({
+            "patient_id": int(user["patient_id"]),
+            "doctor_id": int(appointment["doctor_id"]),
+            "preferred_specialization": appointment.get("doctor_specialization"),
+            "preferred_date": preferred_date,
+            "preferred_time_of_day": time_window,
+            "priority": "normal",
+            "status": "waiting",
+            "notes": f"Patient requested to reschedule appointment #{appointment_id}.",
+            "source_appointment_id": appointment_id,
+        })
+    except sqlite3.IntegrityError:
+        return JSONResponse({"ok": False, "error_code": "REQUEST_ALREADY_OPEN", "error": "A reschedule request is already open for this appointment."}, status_code=409)
+    log_audit(user["username"], "REQUEST_RESCHEDULE", f"Created reschedule request #{request_id} for appointment #{appointment_id}.", user_id=user["id"])
+    return JSONResponse({"ok": True, "request_id": request_id}, status_code=201)
+
+
 async def api_appointments_status(request: Request) -> JSONResponse:
     user, err = _require_roles(request, {"admin", "doctor", "receptionist", "patient"})
     if err:
@@ -1830,7 +2129,28 @@ async def api_appointments_status(request: Request) -> JSONResponse:
             return JSONResponse(
                 {"ok": False, "error": "Forbidden action."}, status_code=403
             )
+        try:
+            cancel_window = int(get_clinic_settings().get("patient_cancellation_hours", "24"))
+            visit_at = datetime.combine(
+                date.fromisoformat(appt["appointment_date"]),
+                datetime.strptime(appt["appointment_time"], "%H:%M").time(),
+            )
+        except (TypeError, ValueError):
+            return JSONResponse({"ok": False, "error": "Appointment time is invalid; contact the clinic."}, status_code=409)
+        if (visit_at - datetime.now()).total_seconds() < cancel_window * 3600:
+            return JSONResponse({
+                "ok": False, "error_code": "CANCELLATION_WINDOW_CLOSED",
+                "error": tr(
+                    f"Online cancellation closes {cancel_window} hours before the visit. Contact the clinic for help.",
+                    f"يُغلق الإلغاء الإلكتروني قبل الموعد بـ {cancel_window} ساعة. تواصل مع العيادة للمساعدة.", lang,
+                ),
+            }, status_code=409)
         reason = "Cancelled via Patient Self-Service Portal"
+    elif new_status == "cancelled":
+        reason = str(body.get("reason") or "").strip()
+        if not reason:
+            return JSONResponse({"ok": False, "error": tr("A cancellation reason is required.", "سبب الإلغاء مطلوب.", lang)}, status_code=400)
+        reason = reason[:250]
 
     ok = update_appointment_status(aid, new_status, reason)
     if not ok:
@@ -1848,6 +2168,34 @@ async def api_appointments_status(request: Request) -> JSONResponse:
         user_id=user["id"],
     )
     return JSONResponse({"ok": True})
+
+
+async def api_appointment_check_in(request: Request) -> JSONResponse:
+    user, err = _require_roles(request, {"admin", "receptionist"})
+    if err:
+        return err
+    assert user is not None
+    appointment_id = int(request.path_params["appt_id"])
+    result, checked_in_at = mark_appointment_arrived(appointment_id, user["id"])
+    if result == "not_found":
+        return JSONResponse({"ok": False, "error": "Appointment not found."}, status_code=404)
+    if result == "already_checked_in":
+        return JSONResponse(
+            {"ok": False, "error_code": "ALREADY_CHECKED_IN", "checked_in_at": checked_in_at},
+            status_code=409,
+        )
+    if result == "ineligible":
+        return JSONResponse(
+            {"ok": False, "error_code": "APPOINTMENT_NOT_ACTIVE", "error": "Only scheduled or confirmed appointments can be checked in."},
+            status_code=409,
+        )
+    log_audit(
+        user["username"],
+        "APPOINTMENT_CHECK_IN",
+        f"Checked in appointment #{appointment_id}.",
+        user_id=user["id"],
+    )
+    return JSONResponse({"ok": True, "checked_in_at": checked_in_at})
 
 
 async def api_appointments_delete(request: Request) -> JSONResponse:
@@ -1868,15 +2216,36 @@ async def api_appointments_delete(request: Request) -> JSONResponse:
 
 
 async def api_appointments_history(request: Request) -> JSONResponse:
-    user, err = _require_roles(request, {"admin", "doctor", "receptionist"})
+    user, err = _require_roles(request, {"admin", "doctor", "receptionist", "patient"})
     if err:
         return err
     lang = _resolve_lang(request)
     aid = int(request.path_params["appt_id"])
     appt = get_appointment_by_id(aid)
-    if appt and not _doctor_can_access_appointment(user, appt):
+    if not appt:
+        return JSONResponse({"ok": False, "error": "Appointment not found."}, status_code=404)
+    assert user is not None
+    if user["role"] == "patient" and int(appt["patient_id"]) != int(user.get("patient_id") or 0):
+        return JSONResponse({"ok": False, "error": "Forbidden appointment."}, status_code=403)
+    if not _doctor_can_access_appointment(user, appt):
         return JSONResponse({"ok": False, "error": "Forbidden appointment."}, status_code=403)
     hist = get_appointment_history(aid)
+    if appt.get("checked_in_at"):
+        hist.append(
+            {
+                "id": f"checkin-{aid}",
+                "appointment_id": aid,
+                "old_status": None,
+                "new_status": "arrived",
+                "changed_at": appt["checked_in_at"],
+                "reason": "Patient checked in.",
+                "event_type": "check-in",
+            }
+        )
+        hist.sort(key=lambda item: str(item.get("changed_at") or ""), reverse=True)
+    if user["role"] == "patient":
+        # Patients may see lifecycle changes, but internal staff notes remain private.
+        hist = [{key: value for key, value in item.items() if key != "reason"} for item in hist]
     formatted = [
         {
             **h,
@@ -2046,6 +2415,7 @@ async def api_schedule_grid(request: Request) -> JSONResponse:
                 "doctor_id": d["id"],
                 "doctor_name": d["name"],
                 "specialty": t_spec(d["specialization"], lang),
+                "room_number": d.get("room_number") or "",
                 "shift_start": d["start_time"],
                 "shift_end": d["end_time"],
                 "blocks": blocks,
@@ -2161,7 +2531,7 @@ async def api_ai_audit_upcoming(request: Request) -> JSONResponse:
         )
     try:
         payload = await request.json()
-    except Exception:
+    except ValueError:
         payload = {}
     try:
         days = max(1, min(90, int(payload.get("days", 30)))) if isinstance(payload, dict) else 30
@@ -2234,6 +2604,8 @@ async def api_ai_audit_upcoming(request: Request) -> JSONResponse:
             "days": days,
             "high_risk_threshold": high_risk_threshold,
             "model_evidence": {
+                "model_type": (metadata or {}).get("model_type"),
+                "model_artifact_sha256": (metadata or {}).get("model_sha256"),
                 "dataset_name": (metadata or {}).get("dataset_name"),
                 "training_timestamp": (metadata or {}).get("training_timestamp"),
                 "total_samples": (metadata or {}).get("total_samples"),
@@ -2540,6 +2912,8 @@ async def api_waitlist_list(request: Request) -> JSONResponse:
     rows = get_waiting_list(status=status_filter)
     if user["role"] == "patient" and user.get("patient_id"):
         rows = [w for w in rows if w["patient_id"] == user["patient_id"]]
+        private_patient_fields = {"scholarship", "hypertension", "diabetes", "alcoholism", "disability"}
+        rows = [{key: value for key, value in row.items() if key not in private_patient_fields} for row in rows]
     formatted = [
         {
             **w,
@@ -2800,6 +3174,25 @@ async def api_admin_audit_logs(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True, "logs": formatted})
 
 
+async def api_admin_audit_export(request: Request) -> Response:
+    _, err = _require_roles(request, {"admin"})
+    if err:
+        return err
+    action_filter = str(request.query_params.get("action") or "").strip() or None
+    q = str(request.query_params.get("q") or "").strip() or None
+    rows = get_audit_logs(limit=1000, action_filter=action_filter, search_term=q)
+    export_rows = [
+        {
+            "created_at": entry.get("created_at", ""),
+            "username": entry.get("username", ""),
+            "action": entry.get("action", ""),
+            "details": entry.get("details", ""),
+        }
+        for entry in rows
+    ]
+    return _csv_response(export_rows, "clinic_audit_log.csv")
+
+
 async def api_admin_settings_update(request: Request) -> JSONResponse:
     user, err = _require_roles(request, {"admin"})
     if err:
@@ -2816,6 +3209,8 @@ async def api_admin_settings_update(request: Request) -> JSONResponse:
         "clinic_address",
         "currency",
         "consultation_fee",
+        "patient_cancellation_hours",
+        "invoice_number_prefix",
         "high_risk_threshold",
         "auto_sms_enabled",
         "seo_keywords",
@@ -2845,6 +3240,29 @@ async def api_admin_settings_update(request: Request) -> JSONResponse:
                     "يجب أن تكون رسوم الاستشارة رقمًا غير سالب.", lang
                 )}, status_code=400
             )
+    if "patient_cancellation_hours" in updates:
+        try:
+            cancellation_hours = int(updates["patient_cancellation_hours"])
+        except (TypeError, ValueError):
+            cancellation_hours = -1
+        if not 0 <= cancellation_hours <= 720:
+            return JSONResponse({"ok": False, "error_code": "INVALID_CANCELLATION_WINDOW", "error": tr(
+                "The patient cancellation window must be between 0 and 720 hours.",
+                "يجب أن تكون مهلة إلغاء المريض بين صفر و720 ساعة.", lang
+            )}, status_code=400)
+        updates["patient_cancellation_hours"] = str(cancellation_hours)
+    if "invoice_number_prefix" in updates:
+        prefix = updates["invoice_number_prefix"].strip().upper()
+        if not 1 <= len(prefix) <= 12 or not prefix.replace("-", "").isalnum():
+            return JSONResponse({"ok": False, "error_code": "INVALID_INVOICE_PREFIX", "error": tr(
+                "Invoice prefix must contain 1 to 12 letters, numbers, or hyphens.",
+                "يجب أن تتكون بادئة الفاتورة من 1 إلى 12 حرفًا أو رقمًا أو شرطة.", lang
+            )}, status_code=400)
+        updates["invoice_number_prefix"] = prefix
+    if "currency" in updates:
+        updates["currency"] = updates["currency"].upper()
+        if updates["currency"] not in {"EGP", "USD", "SAR"}:
+            return JSONResponse({"ok": False, "error": tr("Choose EGP, USD, or SAR as the clinic currency.", "اختر الجنيه المصري أو الدولار أو الريال كعملة للعيادة.", lang)}, status_code=400)
     if str(body.get("auto_sms_enabled", "0")).lower() in ("1", "true", "yes"):
         return JSONResponse(
             {"ok": False, "error": tr(
@@ -2921,6 +3339,7 @@ routes = [
     Route("/api/dashboard/bulk-sms", api_dashboard_bulk_sms, methods=["POST"]),
     Route("/api/patients", api_patients_list, methods=["GET"]),
     Route("/api/patients", api_patients_create, methods=["POST"]),
+    Route("/api/patients/possible-duplicates", api_patients_possible_duplicates, methods=["POST"]),
     Route("/api/patients/{patient_id:int}/profile", api_patient_profile, methods=["GET"]),
     Route("/api/patients/export.csv", api_patients_export, methods=["GET"]),
     Route("/api/patients/{patient_id:int}", api_patients_update, methods=["PUT"]),
@@ -2942,10 +3361,13 @@ routes = [
     ),
     Route("/api/appointments", api_appointments_list, methods=["GET"]),
     Route("/api/appointments", api_appointments_create, methods=["POST"]),
+    Route("/api/appointments/{appt_id:int}/check-in", api_appointment_check_in, methods=["POST"]),
     Route("/api/invoices", api_invoices_list, methods=["GET"]),
+    Route("/api/billing/cash-summary", api_cash_collection_summary, methods=["GET"]),
     Route("/api/invoices", api_invoice_create, methods=["POST"]),
     Route("/api/invoices/{invoice_id:int}", api_invoice_detail, methods=["GET"]),
     Route("/api/invoices/{invoice_id:int}/payments", api_invoice_payment, methods=["POST"]),
+    Route("/api/invoices/{invoice_id:int}/payments/{payment_id:int}/reverse", api_invoice_payment_reverse, methods=["POST"]),
     Route("/api/invoices/{invoice_id:int}/void", api_invoice_void, methods=["POST"]),
     Route("/api/appointments/export.csv", api_appointments_export, methods=["GET"]),
     Route("/api/appointments/schedule-grid", api_schedule_grid, methods=["GET"]),
@@ -2958,6 +3380,8 @@ routes = [
         api_appointments_status,
         methods=["PATCH"],
     ),
+    Route("/api/appointments/{appt_id:int}/reschedule", api_appointments_reschedule, methods=["POST"]),
+    Route("/api/appointments/{appt_id:int}/reschedule-request", api_appointment_reschedule_request, methods=["POST"]),
     Route(
         "/api/appointments/{appt_id:int}/history",
         api_appointments_history,
@@ -2994,6 +3418,7 @@ routes = [
         methods=["POST"],
     ),
     Route("/api/admin/audit-logs", api_admin_audit_logs, methods=["GET"]),
+    Route("/api/admin/audit-logs/export.csv", api_admin_audit_export, methods=["GET"]),
     Route("/api/admin/settings", api_admin_settings_update, methods=["PUT"]),
     Route("/api/admin/backup.db", api_admin_backup_db, methods=["GET"]),
     Route("/api/admin/reset-demo", api_admin_reset_demo, methods=["POST"]),
@@ -3055,6 +3480,34 @@ class SameSiteOriginMiddleware:
         await self.app(scope, receive, send)
 
 
+class RequestIdMiddleware:
+    """Echo a bounded request correlation ID without logging request contents."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = {
+            key.decode("latin1").lower(): value.decode("latin1")
+            for key, value in scope.get("headers", [])
+        }
+        supplied = headers.get("x-request-id", "")
+        request_id = supplied if re.fullmatch(r"[A-Za-z0-9._-]{1,80}", supplied) else secrets.token_hex(12)
+        scope.setdefault("state", {})["request_id"] = request_id
+
+        async def send_with_request_id(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                response_headers = list(message.get("headers", []))
+                response_headers.append((b"x-request-id", request_id.encode("ascii")))
+                message = {**message, "headers": response_headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_request_id)
+
+
 app = Starlette(debug=False, routes=routes, lifespan=lifespan)
 is_prod = os.environ.get("PRODUCTION", "").lower() in ("1", "true", "yes")
 if is_prod and not os.environ.get("MEDIOPTIMA_ALLOWED_ORIGINS", "").strip():
@@ -3069,3 +3522,4 @@ app.add_middleware(
     same_site="lax",
     https_only=is_prod,
 )
+app.add_middleware(RequestIdMiddleware)

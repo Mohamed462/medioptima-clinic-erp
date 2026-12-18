@@ -23,6 +23,7 @@ SUPPORTED_LANGS = ("ar", "en")
 STATUS_AR = {
     "scheduled": "مجدول",
     "confirmed": "مؤكد",
+    "arrived": "وصل",
     "completed": "مكتمل",
     "cancelled": "ملغي",
     "no-show": "لم يحضر",

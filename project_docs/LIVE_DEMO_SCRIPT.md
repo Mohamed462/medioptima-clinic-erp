@@ -1,95 +1,40 @@
-# 🎬 دليل وسيناريو العرض التقديمي المباشر للمناقشة
-## (5-Minute Live Demo Script for Graduation Defense)
+# MediOptima local demonstration script
 
-هذا الدليل أُعد خصيصاً لمساعدتك على تقديم عرض عملي مبهر ومقنع للجنة التحكيم والمشرفين في غضون **5 دقائق فقط**، لإثبات أن النظام حقيقي، ذكي، ويعمل بمرونة خالية من الأخطاء.
+## Before the presentation
 
----
+Reference captures: [Arabic desktop, 1280×900](demo-screenshots/desktop-ar-rtl.png) and [Arabic mobile, 390×844](demo-screenshots/mobile-ar-rtl.png), captured in Chrome 154 on 2026-12-11. They show the synthetic workspace and are illustrative; they do not replace a device/accessibility review.
 
-### ⏱️ ملخص التوقيت وخطة العرض:
-- **الدقيقة 0:00 - 1:00**: الافتتاحية ولوحة المؤشرات الذكية (Executive Dashboard).
-- **الدقيقة 1:00 - 2:00**: إثبات منع الحجز المزدوج سريرياً (Double-Booking Prevention).
-- **الدقيقة 2:00 - 3:15**: التنبؤ بالغياب وتأثير العوامل السلوكية (AI No-Show & Factor Sensitivity).
-- **الدقيقة 3:15 - 4:15**: تقدير أوقات الانتظار والتعديل اللحظي للتأخير (Waiting-Time Estimation).
-- **الدقيقة 4:15 - 5:00**: إلغاء موعد وإعادة ملئه فورياً من قائمة الانتظار + التصدير (Backfill & Export).
+- Start the supported application with `./run.sh` (or `python3 setup_and_run.py`).
+- Use the local synthetic demo workspace only. Do not enter real patient data.
+- The default local workspace starts with synthetic clinic records. Verify both services are running at the URLs printed by the launcher.
+- Explain that local SQLite is single-clinic demo storage, and that the no-show model is advisory and based on public historical visits from Brazil.
 
----
+## Five-minute flow
 
-## 🚀 السيناريو التفصيلي خطوة بخطوة
+### 1. Overview (45 seconds)
 
-### 1️⃣ الدقيقة 1: الافتتاحية ولوحة المؤشرات (Dashboard)
-- **ما تقوله للدكاترة:**
-  > *"بسم الله الرحمن الرحيم، أهلاً بحضراتكم. مشكلتنا الأساسية في العيادات هي إهدار الوقت والموارد بسبب غياب المرضى غير المتوقع، وتكدس طوابير الانتظار، والفجوات الضائعة في جداول الأطباء. منصتنا MediOptima AI تقدم حلاً متكاملاً يجمع بين الإدارة السريرية والذكاء الاصطناعي."*
-- **ما تفعله على الشاشة:**
-  1. افتح الصفحة الرئيسية: ستكون على تبويب **📊 Dashboard**.
-  2. أشر بالمؤشر على بطاقات المؤشرات العلوية:
-     - إجمالي المرضى المسجلين (10).
-     - عدد الأطباء وتخصصاتهم (4).
-     - **المواعيد عالية الخطورة المتوقعة (Predicted High Risk)**.
-     - **متوسط وقت الانتظار اليومي (Avg Wait Time)**.
-  3. أشر إلى الرسوم البيانية التفاعلية: الرسم الدائري لتوزيع الحالات (مؤكدة، مكتملة، ملغاة، غياب)، ومخطط الضغط على الأطباء.
-  4. انقر على زر **📥 Export Clinic Data (CSV)** لتثبت أن البيانات تُصدر بنقرة زر لملف Excel.
+Show the clinic summary, appointments for today, patient and physician counts, invoice summary, and upcoming advisory risk items. Point out that alerts ask staff to review and do not change care or schedules.
 
----
+### 2. Appointment workflow (60 seconds)
 
-### 2️⃣ الدقيقة 2: إثبات منع الحجز المزدوج (Double-Booking Prevention)
-- **ما تقوله للدكاترة:**
-  > *"أول ركيزة في النظام هي الانضباط السريري الصارم؛ النظام يستحيل أن يسمح بحجزين متداخلين لنفس الطبيب، أو حجز خارج أوقات الدوام، أو حجز في تاريخ ماضٍ."*
-- **ما تفعله على الشاشة:**
-  1. انتقل من القائمة الجانبية إلى **📅 Appointment Scheduling**.
-  2. اختر تبويب **➕ Schedule New Appointment**.
-  3. اختر طبيب Cardiology (مثل: د. سارة جنكنز) في موعد اليوم الساعة `09:00`.
-  4. اضغط على زر **⚡ Validate & Book Appointment**.
-  5. **النتيجة الفورية:** ستظهر رسالة حمراء واضحة:
-     > ❌ **Booking Rejected:** *Conflict with active appointment #4 (09:00 - 09:30)*.
-  6. قل للجنة: *"النظام أجرى فحصاً ذرياً في قاعدة البيانات ورفض التداخل فوراً لحماية جدول الطبيب."*
+Open Appointments and review the synthetic schedule. Show the appointment creation form and available fields. If demonstrating validation, use a seeded physician/time that visibly conflicts with an existing appointment; describe the API rejection and do not claim every race condition has been browser-tested.
 
----
+### 3. Patient and physician records (45 seconds)
 
-### 3️⃣ الدقيقة 3: التنبؤ بالغياب وتغير النتيجة لحظياً (AI No-Show)
-- **ما تقوله للدكاترة:**
-  > *"الركيزة الثانية هي نموذج الذكاء الاصطناعي الفعلي. قارنا 3 خوارزميات على أكثر من 110 ألف موعد طبي حقيقي، وتفوق نموذج HistGradientBoostingClassifier بنسبة استدعاء (Recall) تصل إلى 83.8% و ROC-AUC يساوي 0.733 لرصد الغياب قبل وقوعه."*
-- **ما تفعله على الشاشة (التجربة المبهرة):**
-  1. انتقل إلى تبويب **🤖 AI No-Show Prediction**.
-  2. اختر **Enter Custom Hypothetical Profile**.
-  3. **الحالة الأولى (خطر مرتفع High Risk):**
-     - العمر: `21` سنة.
-     - الموعد بعد: `30 يوماً` (Lead time).
-     - إلغاء تحديد خيار إرسال SMS (Uncheck SMS).
-     - اضغط **⚡ Run No-Show Risk Assessment**.
-     - سيعرض المؤشر: **🔴 HIGH RISK (~69%)** مع رسم بياني تفاعلي يقيس أثر كل متغير (Model Sensitivity Attribution): *"طول فترة الحجز المسبق 30 يوماً وغياب تذكير SMS يرفعان احتمالية الغياب بشكل حاد"*.
-  4. **الآن غيّر متغيراً واحداً فقط أمام أعينهم:**
-     - اضغط على تفعيل خيار **SMS Reminder Sent**.
-     - قلل فترة الحجز إلى **يوم واحد أو نفس اليوم (0–2 Days)**.
-     - اضغط **⚡ Run No-Show Risk Assessment**.
-     - **النتيجة الفورية:** يتحول المؤشر مباشرة إلى الأخضر **🟢 LOW RISK (< 25%)**!
-  5. انتقل لثوانٍ إلى تبويب **📊 Model Benchmark & Academic Validation** وأرهم جدول المقارنة بين النماذج الثلاثة ومنحنيات ROC/PR ومصفوفة الارتباك (Confusion Matrix) وأهمية الخصائص (Permutation Importance)، ثم تبويب **📋 Upcoming Appointments Risk Audit** لإرسال تذكير SMS بنقرة واحدة للمواعيد عالية الخطورة.
+Open a profile from its directory and show linked visit history. Explain that record access is checked on the API, and patient/physician accounts are scoped to their linked identity or track.
 
----
+### 4. Waiting and optimization (60 seconds)
 
-### 4️⃣ الدقيقة 4: تقدير وقت الانتظار والتعديل اللحظي (Waiting-Time)
-- **ما تقوله للدكاترة:**
-  > *"بدلاً من تخمين أوقات الانتظار بنماذج وهمية، نطبق نموذجاً تفسيرياً مبنياً على نظرية الطوابير (Queuing Theory) يجمع بين عدد المرضى في الطابور وهامش التباين السريري والتأخير الفعلي للطبيب."*
-- **ما تفعله على الشاشة:**
-  1. انتقل إلى **⏱️ Waiting-Time Estimator**.
-  2. اختر د. سارة (Cardiology).
-  3. استعرض جدول الطابور، وأوضح كيف يحسب وقت الدخول المتوقع لكل مريض.
-  4. **حركة عملية مبهرة:**
-     - غير خانة "Current Doctor Delay" من `10 دقائق` إلى `25 دقيقة` (في حال حدوث جراحة طارئة).
-     - اضغط **💾 Update Live Doctor Delay**.
-     - ستلاحظ فوراً إعادة حساب وتحديث أوقات انتظار جميع المرضى في الجدول بلحظة واحدة!
+Show the current queue estimate and slot suggestions. Explain the deterministic wait calculation and the hard availability checks (working hours, breaks, blocked time, active bookings). The values depend on clinic configuration.
 
----
+### 5. Advisory no-show indicator (60 seconds)
 
-### 5️⃣ الدقيقة 5: التعويض التلقائي للإلغاءات (Cancellation Backfill)
-- **ما تقوله للدكاترة:**
-  > *"المشكلة الأكبر في المستشفيات هي المواعيد الملغاة في اللحظة الأخيرة التي تضيع وقت الطبيب. نظامنا يحل هذا بآلية التعويض الفوري من قائمة الانتظار."*
-- **ما تفعله على الشاشة:**
-  1. انتقل إلى **📅 Appointment Scheduling** -> تبويب **⚡ Manage Appointment Status**.
-  2. اختر موعداً قادماً، وغيّر حالته إلى **cancelled** واضغط حفظ.
-  3. ستظهر رسالة ذكية: *"تم فتح موعد شاغر! توجه إلى صفحة التحسين لملء الموعد فوراً"*.
-  4. انتقل إلى **🎯 Slot Optimizer & Backfill** -> تبويب **🔄 Cancellation Backfill**.
-  5. اختر الموعد الملغى: سيقوم النظام فورياً بعرض المرضى في **قائمة الانتظار (Waiting List)** مرتبين حسب الأولوية السريرية (Urgent / Normal) ومطابقة الوقت.
-  6. اضغط على زر **Reallocate Slot to...**
-  7. **النتيجة:** تم حجز الموعد للمريض المنتظر فورياً بضغطة واحدة وتحديث قائمة الانتظار!
-- **الخاتمة:**
-  > *"بهذا نكون حولنا عيادة تقليدية إلى منظومة رقمية ذكية تحمي وقت الطبيب، وتقلل غياب المرضى، وتضمن الاستغلال الأمثل لكل دقيقة في العيادة. شكراً لحضراتكم ومستعد لأسئلتكم."*
+Open the risk review and show the threshold and supporting factors for a synthetic appointment. Describe the grouped holdout metrics from `MODEL_CARD.md`; emphasize that they do not measure local performance and the score cannot trigger automatic decisions or outreach.
+
+### 6. Billing and integrations (30 seconds)
+
+Show invoice details only if useful. State that payment entries are ledger records, not charges or transfers. SMS delivery is disabled. WhatsApp prepares editable text and opens an external review/send step; the platform does not send the message.
+
+## Closing statement
+
+MediOptima currently supports a local synthetic-data demo. Production use requires tenant isolation, managed persistence and migrations, verified backup/restore, shared operational controls, security/accessibility review, and local model validation. Inventory, procurement, payroll, and insurance claims are not implemented modules.

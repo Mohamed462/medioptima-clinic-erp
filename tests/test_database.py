@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from database.billing import create_invoice
 from database.db import (
     create_blocked_slot,
     create_doctor,
@@ -17,6 +18,7 @@ from database.db import (
     delete_patient,
     delete_waiting_entry,
     get_blocked_slots,
+    get_db_connection,
     get_doctor_by_id,
     get_doctors,
     get_patient_by_id,
@@ -41,6 +43,37 @@ def temp_db():
 
     if db_path.exists():
         os.unlink(db_path)
+
+
+def test_invoice_number_collision_is_reported_without_partial_invoice(temp_db):
+    seed_sample_data_if_empty(temp_db)
+    patient = get_patients(db_path=temp_db)[0]
+    doctor = get_doctors(db_path=temp_db)[0]
+    with get_db_connection(temp_db) as conn:
+        conn.execute(
+            """INSERT INTO invoices
+               (id, invoice_number, patient_id, doctor_id, issue_date, currency)
+               VALUES (1, ?, ?, ?, '2099-01-10', 'EGP')""",
+            ("TEST-20990110-00002", patient["id"], doctor["id"]),
+        )
+
+    with pytest.raises(ValueError, match="Invoice number already exists"):
+        create_invoice(
+            patient_id=patient["id"],
+            doctor_id=doctor["id"],
+            appointment_id=None,
+            items=[{"description": "Synthetic visit", "quantity": 1, "unit_price": "10.00"}],
+            issue_date="2099-01-10",
+            currency="EGP",
+            invoice_prefix="TEST",
+            db_path=temp_db,
+        )
+
+    with get_db_connection(temp_db) as conn:
+        rows = conn.execute("SELECT id, invoice_number FROM invoices").fetchall()
+    assert [(row["id"], row["invoice_number"]) for row in rows] == [
+        (1, "TEST-20990110-00002")
+    ]
 
 
 def test_init_db_and_seeding(temp_db):
